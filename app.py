@@ -200,8 +200,14 @@ def delete_user(user_id):
 
 # ------------------------------------------------------------- helpers -----
 def get_or_create_payment(contributor, year, month):
+    """Returns the Payment row for this contributor/period, creating it if needed.
+    Returns None for a period before the contributor's start date — no obligation existed yet."""
     p = contributor.payment_for(year, month)
     if not p:
+        if contributor.joined_on:
+            start_key = contributor.joined_on.year * 12 + contributor.joined_on.month
+            if year * 12 + month < start_key:
+                return None
         p = Payment(
             contributor_id=contributor.id,
             year=year,
@@ -219,7 +225,10 @@ def ensure_payments_exist(year):
     changed = False
     contributors = Contributor.query.filter_by(active=True).all()
     for c in contributors:
+        start_key = (c.joined_on.year * 12 + c.joined_on.month) if c.joined_on else 0
         for m in range(1, 13):
+            if year * 12 + m < start_key:
+                continue  # don't create an obligation before they joined
             if not c.payment_for(year, m):
                 db.session.add(Payment(
                     contributor_id=c.id, year=year, month=m,
@@ -273,13 +282,15 @@ def dashboard():
     expected_total = 0.0
     collected_total = 0.0
     for c in contributors:
+        not_yet_joined = bool(c.joined_on) and (year * 12 + month) < (c.joined_on.year * 12 + c.joined_on.month)
         p = c.payment_for(year, month)
         due = float(p.amount) if p else c.rate_on(year, month)
         paid = bool(p and p.paid)
-        expected_total += due
-        if paid:
-            collected_total += due
-        rows.append({"contributor": c, "payment": p, "due": due, "paid": paid})
+        if not not_yet_joined:
+            expected_total += due
+            if paid:
+                collected_total += due
+        rows.append({"contributor": c, "payment": p, "due": due, "paid": paid, "not_yet_joined": not_yet_joined})
 
     year_expected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
         .filter(Payment.year == year).scalar() or 0
@@ -320,6 +331,9 @@ def _parse_date(value, default=None):
 def toggle_payment(contributor_id, year, month):
     c = Contributor.query.get_or_404(contributor_id)
     p = get_or_create_payment(c, year, month)
+    if p is None:
+        flash(f"{c.name} hadn't joined yet in {MONTH_NAMES[month-1]} {year}.", "danger")
+        return redirect(request.form.get("next") or url_for("payments", year=year, month=month))
     p.paid = not p.paid
     if p.paid:
         # allow backdating the paid date from the form; default to today
@@ -339,6 +353,9 @@ def set_payment_date(contributor_id, year, month):
     """Change the recorded paid date of an already-paid payment, without touching its paid status."""
     c = Contributor.query.get_or_404(contributor_id)
     p = get_or_create_payment(c, year, month)
+    if p is None:
+        flash(f"{c.name} hadn't joined yet in {MONTH_NAMES[month-1]} {year}.", "danger")
+        return redirect(request.form.get("next") or url_for("payments", year=year, month=month))
     new_date = _parse_date(request.form.get("paid_on"))
     if not new_date:
         flash("Enter a valid date.", "danger")
@@ -363,7 +380,7 @@ def payments():
     rows = []
     for c in contributors:
         p = get_or_create_payment(c, year, month)
-        rows.append({"contributor": c, "payment": p})
+        rows.append({"contributor": c, "payment": p, "not_yet_joined": p is None})
 
     return render_template(
         "payments.html", rows=rows, year=year, month=month,
@@ -386,15 +403,16 @@ def add_contributor():
     amount = request.form.get("monthly_amount", "0").strip() or "0"
     phone = request.form.get("phone", "").strip()
     notes = request.form.get("notes", "").strip()
+    joined_on = _parse_date(request.form.get("joined_on"), default=date.today())
     if not name:
         flash("Name is required.", "danger")
         return redirect(url_for("contributors"))
-    c = Contributor(name=name, monthly_amount=float(amount), phone=phone, notes=notes)
+    c = Contributor(name=name, monthly_amount=float(amount), phone=phone, notes=notes, joined_on=joined_on)
     db.session.add(c)
     db.session.flush()
     db.session.add(ContributionRate(
         contributor_id=c.id, amount=float(amount),
-        effective_from=c.joined_on or date.today(),
+        effective_from=joined_on,
         note="Initial rate",
     ))
     db.session.commit()
@@ -488,15 +506,18 @@ def compute_statement(contributor_id, year):
     c = Contributor.query.get_or_404(contributor_id)
     ensure_payments_exist(year)
 
+    start_key = (c.joined_on.year * 12 + c.joined_on.month) if c.joined_on else 0
     rows = []
     for m in range(1, 13):
+        not_yet_joined = (year * 12 + m) < start_key
         p = c.payment_for(year, m)
         rows.append({
             "month": m, "month_name": MONTH_NAMES[m - 1],
             "payment": p,
-            "due": float(p.amount) if p else c.rate_on(year, m),
+            "due": 0.0 if not_yet_joined else (float(p.amount) if p else c.rate_on(year, m)),
             "paid": bool(p and p.paid),
             "paid_on": p.paid_on if p else None,
+            "not_yet_joined": not_yet_joined,
         })
 
     total_due = sum(r["due"] for r in rows)

@@ -29,6 +29,12 @@
         {% for r in rows %}
         <tr>
           <td>{{ r.month_name }}</td>
+          {% if r.not_yet_joined %}
+          <td class="text-end text-muted">—</td>
+          <td class="text-center"><span class="badge bg-light text-muted">Not yet joined</span></td>
+          <td class="text-muted">—</td>
+          <td class="no-print"></td>
+          {% else %}
           <td class="text-end">${{ "%.2f"|format(r.due) }}</td>
           <td class="text-center">
             {% if r.paid %}<span class="badge bg-success">Paid</span>{% else %}<span class="badge bg-secondary">Unpaid</span>{% endif %}
@@ -57,6 +63,7 @@
             </form>
             {% endif %}
           </td>
+          {% endif %}
         </tr>
         {% endfor %}
       </tbody>

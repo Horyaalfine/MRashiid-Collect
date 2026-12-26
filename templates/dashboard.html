@@ -54,6 +54,10 @@
         {% for r in rows %}
         <tr>
           <td><a href="{{ url_for('statement', contributor_id=r.contributor.id) }}">{{ r.contributor.name }}</a></td>
+          {% if r.not_yet_joined %}
+          <td class="text-end text-muted">—</td>
+          <td class="text-center"><span class="badge bg-light text-muted">Not yet joined</span></td>
+          {% else %}
           <td class="text-end">${{ "%.2f"|format(r.due) }}</td>
           <td class="text-center">
             {% if r.paid %}
@@ -62,6 +66,7 @@
               <span class="badge bg-secondary">Unpaid</span>
             {% endif %}
           </td>
+          {% endif %}
         </tr>
         {% else %}
         <tr><td colspan="3" class="text-center text-muted py-3">No contributors yet. <a href="{{ url_for('contributors') }}">Add one</a>.</td></tr>
