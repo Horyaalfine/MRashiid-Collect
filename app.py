@@ -786,6 +786,8 @@ def compute_cash_account(year):
         if t["date"].year < year:
             opening_balance += money_in - money_out
             continue
+        if t["date"].year > year:
+            continue  # txns are sorted ascending, but keep scanning in case of out-of-order dates
         running = (running if rows else opening_balance) + money_in - money_out
         rows.append({
             "date": t["date"], "description": t["description"],
