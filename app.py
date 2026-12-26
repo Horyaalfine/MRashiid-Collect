@@ -653,11 +653,18 @@ def compute_reports(year, month):
     for c in contributors:
         if month:
             p = c.payment_for(year, month)
-            due = float(p.amount) if p else c.rate_on(year, month)
-            paid = bool(p and p.paid)
+            if p is None:
+                # No payment record was ever created for this exact period — they weren't
+                # a contributor yet then (ensure_payments_exist skips periods before joining).
+                continue
+            due = float(p.amount)
+            paid = bool(p.paid)
             per_contributor.append({"name": c.name, "due": due, "paid_amount": due if paid else 0,
                                      "outstanding": 0 if paid else due, "status": "Paid" if paid else "Unpaid"})
         else:
+            if c.payments.filter_by(year=year).count() == 0:
+                # Never had any payment obligation in this year — wasn't part of the group yet.
+                continue
             due = c.total_expected(year)
             paid_amt = c.total_paid(year)
             per_contributor.append({"name": c.name, "due": due, "paid_amount": paid_amt,
@@ -1058,6 +1065,25 @@ def seed_if_empty():
     db.session.commit()
 
 
+def fix_legacy_joined_dates():
+    """Contributors created before 'start date' existed got joined_on defaulted to
+    the day the app was deployed. Correct it from their actual earliest payment
+    record, so "since ..." and year reports aren't misleading."""
+    changed = False
+    for c in Contributor.query.all():
+        earliest = c.payments.order_by(Payment.year.asc(), Payment.month.asc()).first()
+        if earliest:
+            earliest_date = date(earliest.year, earliest.month, 1)
+            if not c.joined_on or earliest_date < c.joined_on:
+                c.joined_on = earliest_date
+                changed = True
+                earliest_rate = c.rates.order_by(ContributionRate.effective_from.asc()).first()
+                if earliest_rate and earliest_rate.effective_from > earliest_date:
+                    earliest_rate.effective_from = earliest_date
+    if changed:
+        db.session.commit()
+
+
 def backfill_rate_history():
     """For contributors created before rate history existed, seed one rate entry
     from their current monthly_amount so reports keep working."""
@@ -1093,6 +1119,7 @@ def seed_admin_if_empty():
 with app.app_context():
     db.create_all()
     seed_if_empty()
+    fix_legacy_joined_dates()
     backfill_rate_history()
     seed_admin_if_empty()
 
