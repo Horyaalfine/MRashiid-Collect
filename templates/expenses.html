@@ -13,6 +13,7 @@
   </form>
 </div>
 
+{% if current_user.can_edit %}
 <div class="card mb-3">
   <div class="card-header">Add expense</div>
   <div class="card-body">
@@ -40,6 +41,7 @@
     </form>
   </div>
 </div>
+{% endif %}
 
 <div class="card">
   <div class="card-header d-flex justify-content-between">
@@ -57,9 +59,11 @@
           <td><span class="badge bg-light text-dark border">{{ e.category }}</span></td>
           <td class="text-end">${{ "%.2f"|format(e.amount) }}</td>
           <td class="text-end">
+            {% if current_user.can_edit %}
             <form method="post" action="{{ url_for('delete_expense', expense_id=e.id) }}" onsubmit="return confirm('Delete this expense?');">
               <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
             </form>
+            {% endif %}
           </td>
         </tr>
         {% else %}

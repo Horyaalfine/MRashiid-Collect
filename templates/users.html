@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Users — Monthly Collection{% endblock %}
+{% block content %}
+<h4 class="mb-3"><i class="bi bi-person-badge"></i> Users &amp; privileges</h4>
+
+<div class="card mb-3">
+  <div class="card-header">Add user</div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('add_user') }}" class="row g-2 align-items-end">
+      <div class="col-12 col-md-3">
+        <label class="form-label small mb-0">Username</label>
+        <input type="text" name="username" class="form-control" required>
+      </div>
+      <div class="col-12 col-md-3">
+        <label class="form-label small mb-0">Temporary password</label>
+        <input type="text" name="password" class="form-control" minlength="8" required>
+      </div>
+      <div class="col-12 col-md-4">
+        <label class="form-label small mb-0">Role</label>
+        <select name="role" class="form-select">
+          {% for r in roles %}
+          <option value="{{ r }}" {{ 'selected' if r == 'viewer' }}>{{ role_labels[r] }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-md-2">
+        <button class="btn btn-primary w-100" type="submit"><i class="bi bi-plus-lg"></i> Add</button>
+      </div>
+    </form>
+    <div class="form-text mt-2">New users are asked to change their password on first login.</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="list-group list-group-flush">
+    {% for u in people %}
+    <div class="list-group-item">
+      <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+        <div>
+          <div class="fw-semibold">
+            {{ u.username }}
+            {% if u.id == current_user.id %}<span class="badge bg-primary ms-1">You</span>{% endif %}
+            {% if not u.active %}<span class="badge bg-secondary ms-1">Deactivated</span>{% endif %}
+          </div>
+          <div class="small text-muted">{{ role_labels[u.role] }}</div>
+        </div>
+        <div class="d-flex gap-1 flex-wrap">
+          <form method="post" action="{{ url_for('set_user_role', user_id=u.id) }}" class="d-flex gap-1">
+            <select name="role" class="form-select form-select-sm" onchange="this.form.submit()" {{ 'disabled' if u.id == current_user.id }}>
+              {% for r in roles %}
+              <option value="{{ r }}" {{ 'selected' if r == u.role }}>{{ r }}</option>
+              {% endfor %}
+            </select>
+          </form>
+          <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#reset-{{ u.id }}"><i class="bi bi-key"></i></button>
+          {% if u.id != current_user.id %}
+          <form method="post" action="{{ url_for('toggle_user_active', user_id=u.id) }}">
+            <button class="btn btn-sm btn-outline-secondary" type="submit">{{ 'Reactivate' if not u.active else 'Deactivate' }}</button>
+          </form>
+          <form method="post" action="{{ url_for('delete_user', user_id=u.id) }}" onsubmit="return confirm('Delete user {{ u.username }}?');">
+            <button class="btn btn-sm btn-outline-danger" type="submit"><i class="bi bi-trash"></i></button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+      <div class="collapse mt-2" id="reset-{{ u.id }}">
+        <form method="post" action="{{ url_for('reset_user_password', user_id=u.id) }}" class="row g-2">
+          <div class="col-8 col-md-4">
+            <input type="text" name="password" class="form-control form-control-sm" placeholder="New temporary password" minlength="8" required>
+          </div>
+          <div class="col-4 col-md-2">
+            <button class="btn btn-sm btn-primary w-100" type="submit">Reset</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

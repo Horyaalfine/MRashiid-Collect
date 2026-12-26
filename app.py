@@ -1,15 +1,22 @@
 import os
+import secrets as secrets_module
 from datetime import date, datetime
 from functools import wraps
 
 from flask import (
     Flask, render_template, request, redirect, url_for, session, flash, jsonify
 )
+from flask_login import (
+    LoginManager, login_user, logout_user, login_required, current_user
+)
 from sqlalchemy import extract
 
 from calendar import monthrange
 
-from models import db, Contributor, Payment, Expense, MONTH_NAMES, VehicleIncome, VehicleExpense, FixedAsset
+from models import (
+    db, Contributor, Payment, Expense, MONTH_NAMES, VehicleIncome, VehicleExpense,
+    FixedAsset, User, ROLES, ROLE_LABELS,
+)
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
@@ -22,38 +29,170 @@ app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
 
 db.init_app(app)
 
-ACCESS_CODE = os.environ.get("ACCESS_CODE")  # if set, app requires this code to log in
-app.config["ACCESS_CODE"] = ACCESS_CODE
+login_manager = LoginManager()
+login_manager.login_view = "login"
+login_manager.init_app(app)
+
+
+@login_manager.user_loader
+def load_user(user_id):
+    return User.query.get(int(user_id))
 
 
 # ---------------------------------------------------------------- auth -----
-def login_required(f):
-    @wraps(f)
-    def wrapped(*args, **kwargs):
-        if ACCESS_CODE and not session.get("authed"):
-            return redirect(url_for("login", next=request.path))
-        return f(*args, **kwargs)
-    return wrapped
+def role_required(*roles):
+    """Restrict a route to users whose role is one of `roles` (admin always allowed)."""
+    def decorator(f):
+        @wraps(f)
+        @login_required
+        def wrapped(*args, **kwargs):
+            if current_user.role != "admin" and current_user.role not in roles:
+                flash("You don't have permission to do that.", "danger")
+                return redirect(url_for("dashboard"))
+            return f(*args, **kwargs)
+        return wrapped
+    return decorator
+
+
+# Shorthand for routes any logged-in editor (admin or staff) may use.
+def editor_required(f):
+    return role_required("admin", "staff")(f)
 
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    if not ACCESS_CODE:
-        session["authed"] = True
+    if current_user.is_authenticated:
         return redirect(url_for("dashboard"))
     if request.method == "POST":
-        if request.form.get("code") == ACCESS_CODE:
-            session["authed"] = True
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        user = User.query.filter_by(username=username).first()
+        if user and user.active and user.check_password(password):
+            login_user(user)
+            if user.must_change_password:
+                return redirect(url_for("change_password"))
             nxt = request.args.get("next") or url_for("dashboard")
             return redirect(nxt)
-        flash("Incorrect access code.", "danger")
+        flash("Incorrect username or password.", "danger")
     return render_template("login.html")
 
 
 @app.route("/logout")
+@login_required
 def logout():
-    session.clear()
+    logout_user()
     return redirect(url_for("login"))
+
+
+@app.route("/change-password", methods=["GET", "POST"])
+@login_required
+def change_password():
+    if request.method == "POST":
+        current = request.form.get("current_password", "")
+        new = request.form.get("new_password", "")
+        confirm = request.form.get("confirm_password", "")
+        if not current_user.check_password(current):
+            flash("Current password is incorrect.", "danger")
+        elif len(new) < 8:
+            flash("New password must be at least 8 characters.", "danger")
+        elif new != confirm:
+            flash("New passwords don't match.", "danger")
+        else:
+            current_user.set_password(new)
+            current_user.must_change_password = False
+            db.session.commit()
+            flash("Password updated.", "success")
+            return redirect(url_for("dashboard"))
+    return render_template("change_password.html", forced=current_user.must_change_password)
+
+
+# ------------------------------------------------------------ user admin ---
+@app.route("/users")
+@role_required("admin")
+def users():
+    people = User.query.order_by(User.username).all()
+    return render_template("users.html", people=people, roles=ROLES, role_labels=ROLE_LABELS)
+
+
+@app.route("/users/add", methods=["POST"])
+@role_required("admin")
+def add_user():
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+    role = request.form.get("role", "viewer")
+    if role not in ROLES:
+        role = "viewer"
+    if not username or len(password) < 8:
+        flash("Username is required and password must be at least 8 characters.", "danger")
+        return redirect(url_for("users"))
+    if User.query.filter_by(username=username).first():
+        flash(f"Username '{username}' is already taken.", "danger")
+        return redirect(url_for("users"))
+    u = User(username=username, role=role, must_change_password=True)
+    u.set_password(password)
+    db.session.add(u)
+    db.session.commit()
+    flash(f"Created user '{username}' with role {role}. They'll be asked to change their password on first login.", "success")
+    return redirect(url_for("users"))
+
+
+@app.route("/users/<int:user_id>/role", methods=["POST"])
+@role_required("admin")
+def set_user_role(user_id):
+    u = User.query.get_or_404(user_id)
+    role = request.form.get("role", u.role)
+    if role not in ROLES:
+        flash("Invalid role.", "danger")
+        return redirect(url_for("users"))
+    if u.id == current_user.id and role != "admin":
+        flash("You can't remove your own admin privilege.", "danger")
+        return redirect(url_for("users"))
+    u.role = role
+    db.session.commit()
+    flash(f"{u.username}'s role is now {role}.", "success")
+    return redirect(url_for("users"))
+
+
+@app.route("/users/<int:user_id>/toggle_active", methods=["POST"])
+@role_required("admin")
+def toggle_user_active(user_id):
+    u = User.query.get_or_404(user_id)
+    if u.id == current_user.id:
+        flash("You can't deactivate your own account.", "danger")
+        return redirect(url_for("users"))
+    u.active = not u.active
+    db.session.commit()
+    flash(("Reactivated " if u.active else "Deactivated ") + u.username, "success")
+    return redirect(url_for("users"))
+
+
+@app.route("/users/<int:user_id>/reset_password", methods=["POST"])
+@role_required("admin")
+def reset_user_password(user_id):
+    u = User.query.get_or_404(user_id)
+    new_password = request.form.get("password", "")
+    if len(new_password) < 8:
+        flash("Password must be at least 8 characters.", "danger")
+        return redirect(url_for("users"))
+    u.set_password(new_password)
+    u.must_change_password = True
+    db.session.commit()
+    flash(f"Password reset for {u.username}. They'll be asked to change it on next login.", "success")
+    return redirect(url_for("users"))
+
+
+@app.route("/users/<int:user_id>/delete", methods=["POST"])
+@role_required("admin")
+def delete_user(user_id):
+    u = User.query.get_or_404(user_id)
+    if u.id == current_user.id:
+        flash("You can't delete your own account.", "danger")
+        return redirect(url_for("users"))
+    name = u.username
+    db.session.delete(u)
+    db.session.commit()
+    flash(f"Deleted user '{name}'.", "success")
+    return redirect(url_for("users"))
 
 
 # ------------------------------------------------------------- helpers -----
@@ -141,7 +280,7 @@ def dashboard():
 
 
 @app.route("/payments/toggle/<int:contributor_id>/<int:year>/<int:month>", methods=["POST"])
-@login_required
+@editor_required
 def toggle_payment(contributor_id, year, month):
     c = Contributor.query.get_or_404(contributor_id)
     p = get_or_create_payment(c, year, month)
@@ -182,7 +321,7 @@ def contributors():
 
 
 @app.route("/contributors/add", methods=["POST"])
-@login_required
+@editor_required
 def add_contributor():
     name = request.form.get("name", "").strip()
     amount = request.form.get("monthly_amount", "0").strip() or "0"
@@ -202,7 +341,7 @@ def add_contributor():
 
 
 @app.route("/contributors/<int:contributor_id>/edit", methods=["POST"])
-@login_required
+@editor_required
 def edit_contributor(contributor_id):
     c = Contributor.query.get_or_404(contributor_id)
     c.name = request.form.get("name", c.name).strip()
@@ -217,7 +356,7 @@ def edit_contributor(contributor_id):
 
 
 @app.route("/contributors/<int:contributor_id>/toggle_active", methods=["POST"])
-@login_required
+@editor_required
 def toggle_contributor_active(contributor_id):
     c = Contributor.query.get_or_404(contributor_id)
     c.active = not c.active
@@ -227,7 +366,7 @@ def toggle_contributor_active(contributor_id):
 
 
 @app.route("/contributors/<int:contributor_id>/delete", methods=["POST"])
-@login_required
+@editor_required
 def delete_contributor(contributor_id):
     c = Contributor.query.get_or_404(contributor_id)
     name = c.name
@@ -291,7 +430,7 @@ def expenses():
 
 
 @app.route("/expenses/add", methods=["POST"])
-@login_required
+@editor_required
 def add_expense():
     try:
         d = datetime.strptime(request.form.get("date"), "%Y-%m-%d").date()
@@ -311,7 +450,7 @@ def add_expense():
 
 
 @app.route("/expenses/<int:expense_id>/delete", methods=["POST"])
-@login_required
+@editor_required
 def delete_expense(expense_id):
     e = Expense.query.get_or_404(expense_id)
     db.session.delete(e)
@@ -424,7 +563,7 @@ def bajaj_dashboard():
 
 
 @app.route("/bajaj/income/add", methods=["POST"])
-@login_required
+@editor_required
 def add_vehicle_income():
     try:
         d = datetime.strptime(request.form.get("date"), "%Y-%m-%d").date()
@@ -439,7 +578,7 @@ def add_vehicle_income():
 
 
 @app.route("/bajaj/income/<int:income_id>/delete", methods=["POST"])
-@login_required
+@editor_required
 def delete_vehicle_income(income_id):
     i = VehicleIncome.query.get_or_404(income_id)
     db.session.delete(i)
@@ -449,7 +588,7 @@ def delete_vehicle_income(income_id):
 
 
 @app.route("/bajaj/expenses/add", methods=["POST"])
-@login_required
+@editor_required
 def add_vehicle_expense():
     try:
         d = datetime.strptime(request.form.get("date"), "%Y-%m-%d").date()
@@ -468,7 +607,7 @@ def add_vehicle_expense():
 
 
 @app.route("/bajaj/expenses/<int:expense_id>/delete", methods=["POST"])
-@login_required
+@editor_required
 def delete_vehicle_expense(expense_id):
     e = VehicleExpense.query.get_or_404(expense_id)
     db.session.delete(e)
@@ -478,7 +617,7 @@ def delete_vehicle_expense(expense_id):
 
 
 @app.route("/bajaj/assets/add", methods=["POST"])
-@login_required
+@editor_required
 def add_fixed_asset():
     name = request.form.get("name", "").strip()
     if not name:
@@ -501,7 +640,7 @@ def add_fixed_asset():
 
 
 @app.route("/bajaj/assets/<int:asset_id>/delete", methods=["POST"])
-@login_required
+@editor_required
 def delete_fixed_asset(asset_id):
     a = FixedAsset.query.get_or_404(asset_id)
     db.session.delete(a)
@@ -591,9 +730,27 @@ def seed_if_empty():
     db.session.commit()
 
 
+def seed_admin_if_empty():
+    """Create the first admin account on a fresh database."""
+    if User.query.count() > 0:
+        return
+    password = os.environ.get("ADMIN_PASSWORD") or secrets_module.token_urlsafe(9)
+    admin = User(username="admin", role="admin", must_change_password=True)
+    admin.set_password(password)
+    db.session.add(admin)
+    db.session.commit()
+    if os.environ.get("ADMIN_PASSWORD"):
+        print("==> Admin account created: username 'admin', password set from ADMIN_PASSWORD env var.")
+    else:
+        print(f"==> Admin account created: username 'admin', password '{password}' "
+              f"(generated — set ADMIN_PASSWORD env var to choose your own). "
+              f"You'll be asked to change it on first login.")
+
+
 with app.app_context():
     db.create_all()
     seed_if_empty()
+    seed_admin_if_empty()
 
 
 if __name__ == "__main__":

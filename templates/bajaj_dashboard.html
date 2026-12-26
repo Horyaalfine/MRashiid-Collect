@@ -41,6 +41,7 @@
   <div class="col-12 col-lg-6">
     <div class="card mb-3">
       <div class="card-header">Record daily income</div>
+      {% if current_user.can_edit %}
       <div class="card-body">
         <form method="post" action="{{ url_for('add_vehicle_income') }}" class="row g-2 align-items-end">
           <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
@@ -60,14 +61,17 @@
           </div>
         </form>
       </div>
+      {% endif %}
       <div class="list-group list-group-flush">
         {% for i in recent_income %}
         <div class="list-group-item d-flex justify-content-between align-items-center">
           <div><span class="fw-semibold">${{ "%.2f"|format(i.amount) }}</span> — {{ i.date.strftime('%d %b %Y') }}{% if i.description %} &middot; {{ i.description }}{% endif %}</div>
+          {% if current_user.can_edit %}
           <form method="post" action="{{ url_for('delete_vehicle_income', income_id=i.id) }}" onsubmit="return confirm('Delete this income entry?');">
             <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
             <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
           </form>
+          {% endif %}
         </div>
         {% else %}
         <div class="list-group-item text-center text-muted py-3">No income recorded yet.</div>
@@ -79,6 +83,7 @@
   <div class="col-12 col-lg-6">
     <div class="card mb-3">
       <div class="card-header">Record daily expense</div>
+      {% if current_user.can_edit %}
       <div class="card-body">
         <form method="post" action="{{ url_for('add_vehicle_expense') }}" class="row g-2 align-items-end">
           <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
@@ -102,14 +107,17 @@
           </div>
         </form>
       </div>
+      {% endif %}
       <div class="list-group list-group-flush">
         {% for e in recent_expenses %}
         <div class="list-group-item d-flex justify-content-between align-items-center">
           <div><span class="fw-semibold">${{ "%.2f"|format(e.amount) }}</span> — {{ e.date.strftime('%d %b %Y') }} &middot; {{ e.description }} <span class="badge bg-light text-dark border">{{ e.category }}</span></div>
+          {% if current_user.can_edit %}
           <form method="post" action="{{ url_for('delete_vehicle_expense', expense_id=e.id) }}" onsubmit="return confirm('Delete this expense?');">
             <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
             <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
           </form>
+          {% endif %}
         </div>
         {% else %}
         <div class="list-group-item text-center text-muted py-3">No expenses recorded yet.</div>
@@ -121,6 +129,7 @@
 
 <div class="card">
   <div class="card-header">Fixed assets (capital)</div>
+  {% if current_user.can_edit %}
   <div class="card-body">
     <form method="post" action="{{ url_for('add_fixed_asset') }}" class="row g-2 align-items-end">
       <div class="col-12 col-md-3">
@@ -148,6 +157,7 @@
       </div>
     </form>
   </div>
+  {% endif %}
   <div class="table-responsive">
     <table class="table table-sm mb-0 align-middle">
       <thead><tr><th>Asset</th><th>Category</th><th>Purchased</th><th class="text-end">Cost</th><th></th></tr></thead>
@@ -159,9 +169,11 @@
           <td>{{ a.purchase_date.strftime('%d %b %Y') }}</td>
           <td class="text-end">${{ "%.2f"|format(a.cost) }}</td>
           <td class="text-end">
+            {% if current_user.can_edit %}
             <form method="post" action="{{ url_for('delete_fixed_asset', asset_id=a.id) }}" onsubmit="return confirm('Delete this asset record?');">
               <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
             </form>
+            {% endif %}
           </td>
         </tr>
         {% else %}

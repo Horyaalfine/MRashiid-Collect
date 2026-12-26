@@ -8,11 +8,15 @@
         <i class="bi bi-people-fill display-4 text-primary"></i>
         <h4 class="mt-2 mb-3">Mrashiid Collection</h4>
         <form method="post">
-          <div class="mb-3 text-start">
-            <label class="form-label">Access code</label>
-            <input type="password" name="code" class="form-control" autofocus required>
+          <div class="mb-2 text-start">
+            <label class="form-label">Username</label>
+            <input type="text" name="username" class="form-control" autofocus required autocomplete="username">
           </div>
-          <button class="btn btn-primary w-100" type="submit">Enter</button>
+          <div class="mb-3 text-start">
+            <label class="form-label">Password</label>
+            <input type="password" name="password" class="form-control" required autocomplete="current-password">
+          </div>
+          <button class="btn btn-primary w-100" type="submit">Log in</button>
         </form>
       </div>
     </div>
