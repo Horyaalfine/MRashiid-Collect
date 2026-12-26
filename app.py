@@ -743,6 +743,87 @@ def compute_balance_report():
     return {"rows": rows, "total_in": total_in, "total_out": total_out, "balance": total_in - total_out}
 
 
+def _cash_account_years():
+    years = set(
+        y for (y,) in db.session.query(extract("year", Payment.paid_on))
+        .filter(Payment.paid.is_(True)).distinct().all() if y is not None
+    )
+    years |= set(
+        y for (y,) in db.session.query(extract("year", Expense.date)).distinct().all() if y is not None
+    )
+    years.add(date.today().year)
+    return sorted(int(y) for y in years)
+
+
+def compute_cash_account(year):
+    """A running cash-book ledger: every actual money-in (payment received, by its
+    paid date) and money-out (expense, by its date) transaction, in order, with a
+    running balance — plus the opening balance brought forward into `year`."""
+    paid_payments = Payment.query.filter(Payment.paid.is_(True), Payment.paid_on.isnot(None)).all()
+    expenses = Expense.query.all()
+
+    txns = []
+    for p in paid_payments:
+        txns.append({
+            "date": p.paid_on, "kind": "in",
+            "description": f"{p.contributor.name} — contribution ({p.month_name} {p.year})",
+            "amount": float(p.amount),
+        })
+    for e in expenses:
+        txns.append({
+            "date": e.date, "kind": "out",
+            "description": f"{e.description} ({e.category})" if e.category else e.description,
+            "amount": float(e.amount),
+        })
+    txns.sort(key=lambda t: (t["date"], 0 if t["kind"] == "in" else 1))
+
+    opening_balance = 0.0
+    running = 0.0
+    rows = []
+    for t in txns:
+        money_in = t["amount"] if t["kind"] == "in" else 0.0
+        money_out = t["amount"] if t["kind"] == "out" else 0.0
+        if t["date"].year < year:
+            opening_balance += money_in - money_out
+            continue
+        running = (running if rows else opening_balance) + money_in - money_out
+        rows.append({
+            "date": t["date"], "description": t["description"],
+            "in": money_in, "out": money_out, "balance": running,
+        })
+
+    total_in = sum(r["in"] for r in rows)
+    total_out = sum(r["out"] for r in rows)
+    closing_balance = rows[-1]["balance"] if rows else opening_balance
+    return {
+        "rows": rows, "opening_balance": opening_balance, "closing_balance": closing_balance,
+        "total_in": total_in, "total_out": total_out,
+    }
+
+
+@app.route("/reports/cash-account")
+@login_required
+def cash_account():
+    year = request.args.get("year", date.today().year, type=int)
+    ctx = compute_cash_account(year)
+    return render_template("cash_account.html", year=year, years=_cash_account_years(), **ctx)
+
+
+@app.route("/reports/cash-account/export.xlsx")
+@login_required
+def export_cash_account_xlsx():
+    year = request.args.get("year", date.today().year, type=int)
+    ctx = compute_cash_account(year)
+    rows = [["", "Opening balance", "", "", ctx["opening_balance"]]]
+    for r in ctx["rows"]:
+        rows.append([r["date"].isoformat(), r["description"], r["in"] or "", r["out"] or "", r["balance"]])
+    rows.append(["", "Total", ctx["total_in"], ctx["total_out"], ctx["closing_balance"]])
+    return build_xlsx(
+        [(f"Cash account {year}", ["Date", "Description", "Money in", "Money out", "Balance"], rows)],
+        f"cash_account_{year}.xlsx",
+    )
+
+
 @app.route("/reports/balance")
 @login_required
 def balance_report():
