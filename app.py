@@ -584,6 +584,10 @@ def seed_if_empty():
         date=date(2025, 1, 1), description="Expenses carried over from Sheet8",
         category="General", amount=380,
     ))
+    db.session.add(FixedAsset(
+        name="Bajaj Tuk-Tuk", description="Group-owned Bajaj RE",
+        category="Vehicle", cost=2340, purchase_date=date(2025, 1, 1),
+    ))
     db.session.commit()
 
 
