@@ -1,0 +1,12 @@
+body { background: #f4f6f9; }
+.navbar-brand { font-size: 1.05rem; }
+.stat-card .card-body { padding: 0.9rem 1rem; }
+.card { border-radius: 0.65rem; }
+.table-responsive { border-radius: 0 0 0.65rem 0.65rem; }
+@media (max-width: 575.98px) {
+  .fs-4 { font-size: 1.25rem !important; }
+  .container { padding-left: 0.6rem; padding-right: 0.6rem; }
+}
+@media print {
+  .navbar, .no-print, form button, .btn { display: none !important; }
+}

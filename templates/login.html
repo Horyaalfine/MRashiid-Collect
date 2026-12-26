@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Login — Monthly Collection{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-sm-8 col-md-5">
+    <div class="card shadow-sm mt-5">
+      <div class="card-body p-4 text-center">
+        <i class="bi bi-people-fill display-4 text-primary"></i>
+        <h4 class="mt-2 mb-3">Mrashiid Collection</h4>
+        <form method="post">
+          <div class="mb-3 text-start">
+            <label class="form-label">Access code</label>
+            <input type="password" name="code" class="form-control" autofocus required>
+          </div>
+          <button class="btn btn-primary w-100" type="submit">Enter</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

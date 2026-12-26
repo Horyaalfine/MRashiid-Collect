@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Reports — Monthly Collection{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2 no-print">
+  <h4 class="mb-0"><i class="bi bi-bar-chart-line"></i> Reports</h4>
+  <form class="d-flex gap-2" method="get">
+    <select name="year" class="form-select form-select-sm" onchange="this.form.submit()">
+      {% for y in years %}
+      <option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>
+      {% endfor %}
+    </select>
+    <select name="month" class="form-select form-select-sm" onchange="this.form.submit()">
+      <option value="">Whole year</option>
+      {% for num, name in months %}
+      <option value="{{ num }}" {{ 'selected' if month == num }}>{{ name }}</option>
+      {% endfor %}
+    </select>
+    <button class="btn btn-sm btn-outline-secondary" type="button" onclick="window.print()"><i class="bi bi-printer"></i></button>
+  </form>
+</div>
+
+<div class="row g-2 mb-3">
+  <div class="col-4"><div class="card stat-card text-bg-primary h-100"><div class="card-body"><div class="small opacity-75">{{ year }} expected</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(year_expected) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card text-bg-success h-100"><div class="card-body"><div class="small opacity-75">{{ year }} collected</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(year_collected) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card text-bg-warning h-100"><div class="card-body"><div class="small opacity-75">{{ year }} expenses</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(year_expenses) }}</div></div></div></div>
+</div>
+<div class="alert {{ 'alert-success' if year_net >= 0 else 'alert-danger' }}">Net position for {{ year }}: <strong>£{{ "%.2f"|format(year_net) }}</strong> (collected − expenses)</div>
+
+<div class="card mb-3">
+  <div class="card-header">Monthly breakdown — {{ year }}</div>
+  <div class="table-responsive">
+    <table class="table table-sm mb-0 align-middle">
+      <thead><tr><th>Month</th><th class="text-end">Expected</th><th class="text-end">Collected</th><th class="text-end">Outstanding</th><th class="text-end">Expenses</th><th class="text-end">Net</th></tr></thead>
+      <tbody>
+        {% for r in monthly %}
+        <tr class="{{ 'table-active' if month == r.month }}">
+          <td><a href="{{ url_for('reports', year=year, month=r.month) }}">{{ r.month_name }}</a></td>
+          <td class="text-end">£{{ "%.2f"|format(r.expected) }}</td>
+          <td class="text-end">£{{ "%.2f"|format(r.collected) }}</td>
+          <td class="text-end">£{{ "%.2f"|format(r.outstanding) }}</td>
+          <td class="text-end">£{{ "%.2f"|format(r.expenses) }}</td>
+          <td class="text-end fw-semibold {{ 'text-danger' if r.net < 0 }}">£{{ "%.2f"|format(r.net) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    {% if month %}Per-contributor — {{ months[month-1][1] }} {{ year }}{% else %}Per-contributor — {{ year }} totals{% endif %}
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm mb-0 align-middle">
+      <thead><tr><th>Name</th><th class="text-end">Due</th><th class="text-end">Paid</th><th class="text-end">Outstanding</th><th class="text-center">Status</th></tr></thead>
+      <tbody>
+        {% for r in per_contributor %}
+        <tr>
+          <td>{{ r.name }}</td>
+          <td class="text-end">£{{ "%.2f"|format(r.due) }}</td>
+          <td class="text-end">£{{ "%.2f"|format(r.paid_amount) }}</td>
+          <td class="text-end">£{{ "%.2f"|format(r.outstanding) }}</td>
+          <td class="text-center">
+            {% if r.status in ('Paid', 'Paid up') %}<span class="badge bg-success">{{ r.status }}</span>
+            {% else %}<span class="badge bg-secondary">{{ r.status }}</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
