@@ -26,9 +26,9 @@
 </div>
 
 <div class="row g-2 mb-3">
-  <div class="col-4"><div class="card stat-card text-bg-success h-100"><div class="card-body"><div class="small opacity-75">Income</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(total_income) }}</div></div></div></div>
-  <div class="col-4"><div class="card stat-card text-bg-warning h-100"><div class="card-body"><div class="small opacity-75">Expenses</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(total_expense) }}</div></div></div></div>
-  <div class="col-4"><div class="card stat-card {{ 'text-bg-dark' if net >= 0 else 'text-bg-danger' }} h-100"><div class="card-body"><div class="small opacity-75">Net</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(net) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card text-bg-success h-100"><div class="card-body"><div class="small opacity-75">Income</div><div class="fs-5 fw-bold">${{ "%.2f"|format(total_income) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card text-bg-warning h-100"><div class="card-body"><div class="small opacity-75">Expenses</div><div class="fs-5 fw-bold">${{ "%.2f"|format(total_expense) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card {{ 'text-bg-dark' if net >= 0 else 'text-bg-danger' }} h-100"><div class="card-body"><div class="small opacity-75">Net</div><div class="fs-5 fw-bold">${{ "%.2f"|format(net) }}</div></div></div></div>
 </div>
 
 {% if period == 'day' %}
@@ -37,7 +37,7 @@
     <div class="card">
       <div class="card-header">Income — {{ day.strftime('%d %b %Y') }}</div>
       <table class="table table-sm mb-0"><tbody>
-        {% for i in income_items %}<tr><td>{{ i.description or '—' }}</td><td class="text-end">£{{ "%.2f"|format(i.amount) }}</td></tr>
+        {% for i in income_items %}<tr><td>{{ i.description or '—' }}</td><td class="text-end">${{ "%.2f"|format(i.amount) }}</td></tr>
         {% else %}<tr><td class="text-center text-muted py-3">No income that day.</td></tr>{% endfor %}
       </tbody></table>
     </div>
@@ -46,7 +46,7 @@
     <div class="card">
       <div class="card-header">Expenses — {{ day.strftime('%d %b %Y') }}</div>
       <table class="table table-sm mb-0"><tbody>
-        {% for e in expense_items %}<tr><td>{{ e.description }} <span class="badge bg-light text-dark border">{{ e.category }}</span></td><td class="text-end">£{{ "%.2f"|format(e.amount) }}</td></tr>
+        {% for e in expense_items %}<tr><td>{{ e.description }} <span class="badge bg-light text-dark border">{{ e.category }}</span></td><td class="text-end">${{ "%.2f"|format(e.amount) }}</td></tr>
         {% else %}<tr><td class="text-center text-muted py-3">No expenses that day.</td></tr>{% endfor %}
       </tbody></table>
     </div>
@@ -63,9 +63,9 @@
         {% for r in rows %}
         <tr>
           <td>{{ r.label }}</td>
-          <td class="text-end">£{{ "%.2f"|format(r.income) }}</td>
-          <td class="text-end">£{{ "%.2f"|format(r.expense) }}</td>
-          <td class="text-end fw-semibold {{ 'text-danger' if r.net < 0 }}">£{{ "%.2f"|format(r.net) }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.income) }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.expense) }}</td>
+          <td class="text-end fw-semibold {{ 'text-danger' if r.net < 0 }}">${{ "%.2f"|format(r.net) }}</td>
         </tr>
         {% endfor %}
       </tbody>

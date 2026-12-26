@@ -24,7 +24,7 @@
     <div class="list-group-item d-flex justify-content-between align-items-center">
       <div>
         <div class="fw-semibold">{{ r.contributor.name }}</div>
-        <div class="small text-muted">Due £{{ "%.2f"|format(r.payment.amount) }}
+        <div class="small text-muted">Due ${{ "%.2f"|format(r.payment.amount) }}
           {% if r.payment.paid and r.payment.paid_on %} &middot; paid {{ r.payment.paid_on.strftime('%d %b') }}{% endif %}
         </div>
       </div>

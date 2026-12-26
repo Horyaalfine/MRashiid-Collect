@@ -10,29 +10,29 @@
   <div class="col-6 col-md-3">
     <div class="card stat-card text-bg-primary h-100"><div class="card-body">
       <div class="small opacity-75">Today</div>
-      <div class="fs-5 fw-bold">£{{ "%.2f"|format(day_net) }}</div>
-      <div class="small opacity-75">in £{{ "%.2f"|format(day_income) }} / out £{{ "%.2f"|format(day_expense) }}</div>
+      <div class="fs-5 fw-bold">${{ "%.2f"|format(day_net) }}</div>
+      <div class="small opacity-75">in ${{ "%.2f"|format(day_income) }} / out ${{ "%.2f"|format(day_expense) }}</div>
     </div></div>
   </div>
   <div class="col-6 col-md-3">
     <div class="card stat-card text-bg-success h-100"><div class="card-body">
       <div class="small opacity-75">This month</div>
-      <div class="fs-5 fw-bold">£{{ "%.2f"|format(month_net) }}</div>
-      <div class="small opacity-75">in £{{ "%.2f"|format(month_income) }} / out £{{ "%.2f"|format(month_expense) }}</div>
+      <div class="fs-5 fw-bold">${{ "%.2f"|format(month_net) }}</div>
+      <div class="small opacity-75">in ${{ "%.2f"|format(month_income) }} / out ${{ "%.2f"|format(month_expense) }}</div>
     </div></div>
   </div>
   <div class="col-6 col-md-3">
     <div class="card stat-card text-bg-warning h-100"><div class="card-body">
       <div class="small opacity-75">This year</div>
-      <div class="fs-5 fw-bold">£{{ "%.2f"|format(year_net) }}</div>
-      <div class="small opacity-75">in £{{ "%.2f"|format(year_income) }} / out £{{ "%.2f"|format(year_expense) }}</div>
+      <div class="fs-5 fw-bold">${{ "%.2f"|format(year_net) }}</div>
+      <div class="small opacity-75">in ${{ "%.2f"|format(year_income) }} / out ${{ "%.2f"|format(year_expense) }}</div>
     </div></div>
   </div>
   <div class="col-6 col-md-3">
     <div class="card stat-card text-bg-dark h-100"><div class="card-body">
       <div class="small opacity-75">Fixed assets (cost)</div>
-      <div class="fs-5 fw-bold">£{{ "%.2f"|format(total_assets) }}</div>
-      <div class="small opacity-75">lifetime profit £{{ "%.2f"|format(lifetime_net) }}</div>
+      <div class="fs-5 fw-bold">${{ "%.2f"|format(total_assets) }}</div>
+      <div class="small opacity-75">lifetime profit ${{ "%.2f"|format(lifetime_net) }}</div>
     </div></div>
   </div>
 </div>
@@ -49,7 +49,7 @@
             <input type="date" name="date" class="form-control" value="{{ today.isoformat() }}" required>
           </div>
           <div class="col-4">
-            <label class="form-label small mb-0">Amount £</label>
+            <label class="form-label small mb-0">Amount $</label>
             <input type="number" step="0.01" min="0" name="amount" class="form-control" required>
           </div>
           <div class="col-3">
@@ -63,7 +63,7 @@
       <div class="list-group list-group-flush">
         {% for i in recent_income %}
         <div class="list-group-item d-flex justify-content-between align-items-center">
-          <div><span class="fw-semibold">£{{ "%.2f"|format(i.amount) }}</span> — {{ i.date.strftime('%d %b %Y') }}{% if i.description %} &middot; {{ i.description }}{% endif %}</div>
+          <div><span class="fw-semibold">${{ "%.2f"|format(i.amount) }}</span> — {{ i.date.strftime('%d %b %Y') }}{% if i.description %} &middot; {{ i.description }}{% endif %}</div>
           <form method="post" action="{{ url_for('delete_vehicle_income', income_id=i.id) }}" onsubmit="return confirm('Delete this income entry?');">
             <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
             <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
@@ -87,7 +87,7 @@
             <input type="date" name="date" class="form-control" value="{{ today.isoformat() }}" required>
           </div>
           <div class="col-4">
-            <label class="form-label small mb-0">Amount £</label>
+            <label class="form-label small mb-0">Amount $</label>
             <input type="number" step="0.01" min="0" name="amount" class="form-control" required>
           </div>
           <div class="col-3">
@@ -105,7 +105,7 @@
       <div class="list-group list-group-flush">
         {% for e in recent_expenses %}
         <div class="list-group-item d-flex justify-content-between align-items-center">
-          <div><span class="fw-semibold">£{{ "%.2f"|format(e.amount) }}</span> — {{ e.date.strftime('%d %b %Y') }} &middot; {{ e.description }} <span class="badge bg-light text-dark border">{{ e.category }}</span></div>
+          <div><span class="fw-semibold">${{ "%.2f"|format(e.amount) }}</span> — {{ e.date.strftime('%d %b %Y') }} &middot; {{ e.description }} <span class="badge bg-light text-dark border">{{ e.category }}</span></div>
           <form method="post" action="{{ url_for('delete_vehicle_expense', expense_id=e.id) }}" onsubmit="return confirm('Delete this expense?');">
             <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
             <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
@@ -128,7 +128,7 @@
         <input type="text" name="name" class="form-control" value="Bajaj Tuk-Tuk" required>
       </div>
       <div class="col-6 col-md-2">
-        <label class="form-label small mb-0">Cost £</label>
+        <label class="form-label small mb-0">Cost $</label>
         <input type="number" step="0.01" min="0" name="cost" class="form-control" required>
       </div>
       <div class="col-6 col-md-2">
@@ -157,7 +157,7 @@
           <td>{{ a.name }}{% if a.description %}<div class="small text-muted">{{ a.description }}</div>{% endif %}</td>
           <td>{{ a.category }}</td>
           <td>{{ a.purchase_date.strftime('%d %b %Y') }}</td>
-          <td class="text-end">£{{ "%.2f"|format(a.cost) }}</td>
+          <td class="text-end">${{ "%.2f"|format(a.cost) }}</td>
           <td class="text-end">
             <form method="post" action="{{ url_for('delete_fixed_asset', asset_id=a.id) }}" onsubmit="return confirm('Delete this asset record?');">
               <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>

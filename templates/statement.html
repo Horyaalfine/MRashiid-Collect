@@ -13,9 +13,9 @@
 </div>
 
 <div class="row g-2 mb-3">
-  <div class="col-4"><div class="card stat-card text-bg-primary h-100"><div class="card-body"><div class="small opacity-75">Due ({{ year }})</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(total_due) }}</div></div></div></div>
-  <div class="col-4"><div class="card stat-card text-bg-success h-100"><div class="card-body"><div class="small opacity-75">Paid ({{ year }})</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(total_paid) }}</div></div></div></div>
-  <div class="col-4"><div class="card stat-card {{ 'text-bg-warning' if total_outstanding > 0 else 'text-bg-success' }} h-100"><div class="card-body"><div class="small opacity-75">Outstanding</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(total_outstanding) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card text-bg-primary h-100"><div class="card-body"><div class="small opacity-75">Due ({{ year }})</div><div class="fs-5 fw-bold">${{ "%.2f"|format(total_due) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card text-bg-success h-100"><div class="card-body"><div class="small opacity-75">Paid ({{ year }})</div><div class="fs-5 fw-bold">${{ "%.2f"|format(total_paid) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card {{ 'text-bg-warning' if total_outstanding > 0 else 'text-bg-success' }} h-100"><div class="card-body"><div class="small opacity-75">Outstanding</div><div class="fs-5 fw-bold">${{ "%.2f"|format(total_outstanding) }}</div></div></div></div>
 </div>
 
 <div class="card mb-3">
@@ -27,7 +27,7 @@
         {% for r in rows %}
         <tr>
           <td>{{ r.month_name }}</td>
-          <td class="text-end">£{{ "%.2f"|format(r.due) }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.due) }}</td>
           <td class="text-center">
             {% if r.paid %}<span class="badge bg-success">Paid</span>{% else %}<span class="badge bg-secondary">Unpaid</span>{% endif %}
           </td>
@@ -43,13 +43,13 @@
       </tbody>
       <tfoot>
         <tr class="table-light fw-semibold">
-          <td>Total</td><td class="text-end">£{{ "%.2f"|format(total_due) }}</td>
-          <td colspan="3">Paid £{{ "%.2f"|format(total_paid) }} &middot; Outstanding £{{ "%.2f"|format(total_outstanding) }}</td>
+          <td>Total</td><td class="text-end">${{ "%.2f"|format(total_due) }}</td>
+          <td colspan="3">Paid ${{ "%.2f"|format(total_paid) }} &middot; Outstanding ${{ "%.2f"|format(total_outstanding) }}</td>
         </tr>
       </tfoot>
     </table>
   </div>
 </div>
 
-<div class="text-muted small">Lifetime: paid £{{ "%.2f"|format(lifetime_paid) }} of £{{ "%.2f"|format(lifetime_due) }} due, across all years.</div>
+<div class="text-muted small">Lifetime: paid ${{ "%.2f"|format(lifetime_paid) }} of ${{ "%.2f"|format(lifetime_due) }} due, across all years.</div>
 {% endblock %}

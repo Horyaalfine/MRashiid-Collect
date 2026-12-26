@@ -20,11 +20,11 @@
 </div>
 
 <div class="row g-2 mb-3">
-  <div class="col-4"><div class="card stat-card text-bg-primary h-100"><div class="card-body"><div class="small opacity-75">{{ year }} expected</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(year_expected) }}</div></div></div></div>
-  <div class="col-4"><div class="card stat-card text-bg-success h-100"><div class="card-body"><div class="small opacity-75">{{ year }} collected</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(year_collected) }}</div></div></div></div>
-  <div class="col-4"><div class="card stat-card text-bg-warning h-100"><div class="card-body"><div class="small opacity-75">{{ year }} expenses</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(year_expenses) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card text-bg-primary h-100"><div class="card-body"><div class="small opacity-75">{{ year }} expected</div><div class="fs-5 fw-bold">${{ "%.2f"|format(year_expected) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card text-bg-success h-100"><div class="card-body"><div class="small opacity-75">{{ year }} collected</div><div class="fs-5 fw-bold">${{ "%.2f"|format(year_collected) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card text-bg-warning h-100"><div class="card-body"><div class="small opacity-75">{{ year }} expenses</div><div class="fs-5 fw-bold">${{ "%.2f"|format(year_expenses) }}</div></div></div></div>
 </div>
-<div class="alert {{ 'alert-success' if year_net >= 0 else 'alert-danger' }}">Net position for {{ year }}: <strong>£{{ "%.2f"|format(year_net) }}</strong> (collected − expenses)</div>
+<div class="alert {{ 'alert-success' if year_net >= 0 else 'alert-danger' }}">Net position for {{ year }}: <strong>${{ "%.2f"|format(year_net) }}</strong> (collected − expenses)</div>
 
 <div class="card mb-3">
   <div class="card-header">Monthly breakdown — {{ year }}</div>
@@ -35,11 +35,11 @@
         {% for r in monthly %}
         <tr class="{{ 'table-active' if month == r.month }}">
           <td><a href="{{ url_for('reports', year=year, month=r.month) }}">{{ r.month_name }}</a></td>
-          <td class="text-end">£{{ "%.2f"|format(r.expected) }}</td>
-          <td class="text-end">£{{ "%.2f"|format(r.collected) }}</td>
-          <td class="text-end">£{{ "%.2f"|format(r.outstanding) }}</td>
-          <td class="text-end">£{{ "%.2f"|format(r.expenses) }}</td>
-          <td class="text-end fw-semibold {{ 'text-danger' if r.net < 0 }}">£{{ "%.2f"|format(r.net) }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.expected) }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.collected) }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.outstanding) }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.expenses) }}</td>
+          <td class="text-end fw-semibold {{ 'text-danger' if r.net < 0 }}">${{ "%.2f"|format(r.net) }}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -58,9 +58,9 @@
         {% for r in per_contributor %}
         <tr>
           <td>{{ r.name }}</td>
-          <td class="text-end">£{{ "%.2f"|format(r.due) }}</td>
-          <td class="text-end">£{{ "%.2f"|format(r.paid_amount) }}</td>
-          <td class="text-end">£{{ "%.2f"|format(r.outstanding) }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.due) }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.paid_amount) }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.outstanding) }}</td>
           <td class="text-center">
             {% if r.status in ('Paid', 'Paid up') %}<span class="badge bg-success">{{ r.status }}</span>
             {% else %}<span class="badge bg-secondary">{{ r.status }}</span>{% endif %}
