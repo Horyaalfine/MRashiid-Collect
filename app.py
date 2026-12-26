@@ -1,15 +1,18 @@
 import os
+import io
 import secrets as secrets_module
 from datetime import date, datetime
 from functools import wraps
 
 from flask import (
-    Flask, render_template, request, redirect, url_for, session, flash, jsonify
+    Flask, render_template, request, redirect, url_for, session, flash, jsonify, send_file
 )
 from flask_login import (
     LoginManager, login_user, logout_user, login_required, current_user
 )
 from sqlalchemy import extract
+from openpyxl import Workbook
+from openpyxl.styles import Font
 
 from calendar import monthrange
 
@@ -233,6 +236,30 @@ def available_years():
     return sorted(years, reverse=True)
 
 
+# ---------------------------------------------------------- xlsx export ----
+def build_xlsx(sheets, filename):
+    """sheets: list of (sheet_name, headers, rows) where rows is a list of lists."""
+    wb = Workbook()
+    wb.remove(wb.active)
+    for name, headers, data_rows in sheets:
+        ws = wb.create_sheet(title=name[:31])
+        ws.append(headers)
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+        for row in data_rows:
+            ws.append(row)
+        for col in ws.columns:
+            width = max((len(str(c.value)) for c in col if c.value is not None), default=8)
+            ws.column_dimensions[col[0].column_letter].width = min(max(width + 2, 10), 40)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(
+        buf, as_attachment=True, download_name=filename,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
 # -------------------------------------------------------------- views ------
 @app.route("/")
 @login_required
@@ -279,16 +306,47 @@ def dashboard():
     )
 
 
+def _parse_date(value, default=None):
+    if not value:
+        return default
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        return default
+
+
 @app.route("/payments/toggle/<int:contributor_id>/<int:year>/<int:month>", methods=["POST"])
 @editor_required
 def toggle_payment(contributor_id, year, month):
     c = Contributor.query.get_or_404(contributor_id)
     p = get_or_create_payment(c, year, month)
     p.paid = not p.paid
-    p.paid_on = date.today() if p.paid else None
+    if p.paid:
+        # allow backdating the paid date from the form; default to today
+        p.paid_on = _parse_date(request.form.get("paid_on"), default=date.today())
+    else:
+        p.paid_on = None
     db.session.commit()
     if request.headers.get("X-Requested-With") == "fetch":
-        return jsonify({"paid": p.paid})
+        return jsonify({"paid": p.paid, "paid_on": p.paid_on.isoformat() if p.paid_on else None})
+    nxt = request.form.get("next") or url_for("payments", year=year, month=month)
+    return redirect(nxt)
+
+
+@app.route("/payments/set_date/<int:contributor_id>/<int:year>/<int:month>", methods=["POST"])
+@editor_required
+def set_payment_date(contributor_id, year, month):
+    """Change the recorded paid date of an already-paid payment, without touching its paid status."""
+    c = Contributor.query.get_or_404(contributor_id)
+    p = get_or_create_payment(c, year, month)
+    new_date = _parse_date(request.form.get("paid_on"))
+    if not new_date:
+        flash("Enter a valid date.", "danger")
+    else:
+        p.paid_on = new_date
+        p.paid = True
+        db.session.commit()
+        flash("Paid date updated.", "success")
     nxt = request.form.get("next") or url_for("payments", year=year, month=month)
     return redirect(nxt)
 
@@ -310,6 +368,7 @@ def payments():
     return render_template(
         "payments.html", rows=rows, year=year, month=month,
         month_name=MONTH_NAMES[month - 1], years=available_years(), months=list(enumerate(MONTH_NAMES, start=1)),
+        today_iso=today.isoformat(),
     )
 
 
@@ -376,12 +435,8 @@ def delete_contributor(contributor_id):
     return redirect(url_for("contributors"))
 
 
-@app.route("/statement/<int:contributor_id>")
-@login_required
-def statement(contributor_id):
+def compute_statement(contributor_id, year):
     c = Contributor.query.get_or_404(contributor_id)
-    today = date.today()
-    year = request.args.get("year", today.year, type=int)
     ensure_payments_exist(year)
 
     rows = []
@@ -399,13 +454,35 @@ def statement(contributor_id):
     total_paid = sum(r["due"] for r in rows if r["paid"])
     total_outstanding = total_due - total_paid
 
-    lifetime_paid = c.total_paid()
-    lifetime_due = c.total_expected()
+    return {
+        "c": c, "rows": rows,
+        "total_due": total_due, "total_paid": total_paid, "total_outstanding": total_outstanding,
+        "lifetime_paid": c.total_paid(), "lifetime_due": c.total_expected(),
+    }
 
+
+@app.route("/statement/<int:contributor_id>")
+@login_required
+def statement(contributor_id):
+    today = date.today()
+    year = request.args.get("year", today.year, type=int)
+    ctx = compute_statement(contributor_id, year)
     return render_template(
-        "statement.html", c=c, rows=rows, year=year, years=available_years(),
-        total_due=total_due, total_paid=total_paid, total_outstanding=total_outstanding,
-        lifetime_paid=lifetime_paid, lifetime_due=lifetime_due,
+        "statement.html", year=year, years=available_years(), today_iso=today.isoformat(), **ctx
+    )
+
+
+@app.route("/statement/<int:contributor_id>/export.xlsx")
+@login_required
+def export_statement_xlsx(contributor_id):
+    year = request.args.get("year", date.today().year, type=int)
+    ctx = compute_statement(contributor_id, year)
+    rows = [[r["month_name"], r["due"], "Paid" if r["paid"] else "Unpaid",
+             r["paid_on"].isoformat() if r["paid_on"] else ""] for r in ctx["rows"]]
+    rows.append(["Total", ctx["total_due"], f"Paid {ctx['total_paid']:.2f}", f"Outstanding {ctx['total_outstanding']:.2f}"])
+    return build_xlsx(
+        [(f"{ctx['c'].name} {year}", ["Month", "Due", "Status", "Paid on"], rows)],
+        f"statement_{ctx['c'].name.replace(' ', '_')}_{year}.xlsx",
     )
 
 
@@ -426,6 +503,23 @@ def expenses():
     return render_template(
         "expenses.html", items=items, total=total, year=year, years=years,
         categories=categories, today=today,
+    )
+
+
+@app.route("/expenses/export.xlsx")
+@login_required
+def export_expenses_xlsx():
+    year = request.args.get("year", "all")
+    q = Expense.query
+    if year != "all":
+        q = q.filter(extract("year", Expense.date) == int(year))
+    items = q.order_by(Expense.date.desc(), Expense.id.desc()).all()
+    rows = [[e.date.isoformat(), e.description, e.category, float(e.amount)] for e in items]
+    rows.append(["", "", "Total", sum(float(e.amount) for e in items)])
+    suffix = "all_time" if year == "all" else str(year)
+    return build_xlsx(
+        [("Expenses", ["Date", "Description", "Category", "Amount"], rows)],
+        f"expenses_{suffix}.xlsx",
     )
 
 
@@ -459,12 +553,7 @@ def delete_expense(expense_id):
     return redirect(url_for("expenses"))
 
 
-@app.route("/reports")
-@login_required
-def reports():
-    today = date.today()
-    year = request.args.get("year", today.year, type=int)
-    month = request.args.get("month", type=int)  # optional
+def compute_reports(year, month):
     ensure_payments_exist(year)
 
     # Monthly breakdown for the year
@@ -505,12 +594,48 @@ def reports():
                                      "outstanding": due - paid_amt,
                                      "status": "Paid up" if due - paid_amt <= 0.0001 else "Outstanding"})
 
+    return {
+        "monthly": monthly, "year_expected": year_expected, "year_collected": year_collected,
+        "year_expenses": year_expenses, "year_net": year_collected - year_expenses,
+        "per_contributor": per_contributor,
+    }
+
+
+@app.route("/reports")
+@login_required
+def reports():
+    today = date.today()
+    year = request.args.get("year", today.year, type=int)
+    month = request.args.get("month", type=int)  # optional
+    ctx = compute_reports(year, month)
     return render_template(
         "reports.html", year=year, month=month, years=available_years(),
-        months=list(enumerate(MONTH_NAMES, start=1)),
-        monthly=monthly, year_expected=year_expected, year_collected=year_collected,
-        year_expenses=year_expenses, year_net=year_collected - year_expenses,
-        per_contributor=per_contributor,
+        months=list(enumerate(MONTH_NAMES, start=1)), **ctx
+    )
+
+
+@app.route("/reports/export.xlsx")
+@login_required
+def export_reports_xlsx():
+    today = date.today()
+    year = request.args.get("year", today.year, type=int)
+    month = request.args.get("month", type=int)
+    ctx = compute_reports(year, month)
+
+    monthly_rows = [[r["month_name"], r["expected"], r["collected"], r["outstanding"], r["expenses"], r["net"]]
+                     for r in ctx["monthly"]]
+    monthly_rows.append(["Total", ctx["year_expected"], ctx["year_collected"], None, ctx["year_expenses"], ctx["year_net"]])
+
+    per_contrib_rows = [[r["name"], r["due"], r["paid_amount"], r["outstanding"], r["status"]]
+                         for r in ctx["per_contributor"]]
+
+    suffix = f"{year}" + (f"_{MONTH_NAMES[month-1]}" if month else "")
+    return build_xlsx(
+        [
+            (f"Monthly {year}", ["Month", "Expected", "Collected", "Outstanding", "Expenses", "Net"], monthly_rows),
+            ("Per contributor", ["Name", "Due", "Paid", "Outstanding", "Status"], per_contrib_rows),
+        ],
+        f"collection_report_{suffix}.xlsx",
     )
 
 
@@ -649,19 +774,7 @@ def delete_fixed_asset(asset_id):
     return redirect(url_for("bajaj_dashboard"))
 
 
-@app.route("/bajaj/reports")
-@login_required
-def bajaj_reports():
-    today = date.today()
-    period = request.args.get("period", "month")  # day | month | year
-    year = request.args.get("year", today.year, type=int)
-    month = request.args.get("month", today.month, type=int)
-    day_str = request.args.get("day", today.isoformat())
-    try:
-        day = datetime.strptime(day_str, "%Y-%m-%d").date()
-    except ValueError:
-        day = today
-
+def compute_bajaj_reports(period, year, month, day):
     rows = []
     income_items = []
     expense_items = []
@@ -692,12 +805,54 @@ def bajaj_reports():
             total_income += inc
             total_expense += exp
 
+    return {
+        "rows": rows, "income_items": income_items, "expense_items": expense_items,
+        "total_income": total_income, "total_expense": total_expense, "net": total_income - total_expense,
+    }
+
+
+def _parse_bajaj_report_args():
+    today = date.today()
+    period = request.args.get("period", "month")  # day | month | year
+    year = request.args.get("year", today.year, type=int)
+    month = request.args.get("month", today.month, type=int)
+    day = _parse_date(request.args.get("day"), default=today)
+    return period, year, month, day
+
+
+@app.route("/bajaj/reports")
+@login_required
+def bajaj_reports():
+    period, year, month, day = _parse_bajaj_report_args()
+    ctx = compute_bajaj_reports(period, year, month, day)
     return render_template(
         "bajaj_reports.html", period=period, year=year, month=month, day=day,
-        years=_vehicle_years(), months=list(enumerate(MONTH_NAMES, start=1)),
-        rows=rows, income_items=income_items, expense_items=expense_items,
-        total_income=total_income, total_expense=total_expense, net=total_income - total_expense,
+        years=_vehicle_years(), months=list(enumerate(MONTH_NAMES, start=1)), **ctx
     )
+
+
+@app.route("/bajaj/reports/export.xlsx")
+@login_required
+def export_bajaj_reports_xlsx():
+    period, year, month, day = _parse_bajaj_report_args()
+    ctx = compute_bajaj_reports(period, year, month, day)
+
+    if period == "day":
+        income_rows = [[i.description or "", float(i.amount)] for i in ctx["income_items"]]
+        expense_rows = [[e.description, e.category, float(e.amount)] for e in ctx["expense_items"]]
+        sheets = [
+            (f"Income {day}", ["Description", "Amount"], income_rows),
+            (f"Expenses {day}", ["Description", "Category", "Amount"], expense_rows),
+        ]
+        suffix = day.isoformat()
+    else:
+        label_header = "Day" if period == "month" else "Month"
+        rows = [[r["label"], r["income"], r["expense"], r["net"]] for r in ctx["rows"]]
+        rows.append(["Total", ctx["total_income"], ctx["total_expense"], ctx["net"]])
+        sheets = [(f"Bajaj {period} {year}", [label_header, "Income", "Expenses", "Net"], rows)]
+        suffix = f"{year}" + (f"_{MONTH_NAMES[month-1]}" if period == "month" else "")
+
+    return build_xlsx(sheets, f"bajaj_report_{period}_{suffix}.xlsx")
 
 
 # --------------------------------------------------------- bootstrap -------

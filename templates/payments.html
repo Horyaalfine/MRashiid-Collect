@@ -21,22 +21,44 @@
   <div class="card-header">{{ month_name }} {{ year }}</div>
   <div class="list-group list-group-flush">
     {% for r in rows %}
-    <div class="list-group-item d-flex justify-content-between align-items-center">
-      <div>
-        <div class="fw-semibold">{{ r.contributor.name }}</div>
-        <div class="small text-muted">Due ${{ "%.2f"|format(r.payment.amount) }}
-          {% if r.payment.paid and r.payment.paid_on %} &middot; paid {{ r.payment.paid_on.strftime('%d %b') }}{% endif %}
+    <div class="list-group-item">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+          <div class="fw-semibold">{{ r.contributor.name }}</div>
+          <div class="small text-muted">
+            Due ${{ "%.2f"|format(r.payment.amount) }}
+            {% if r.payment.paid and r.payment.paid_on %}
+              &middot; paid {{ r.payment.paid_on.strftime('%d %b %Y') }}
+              {% if current_user.can_edit %}
+              <button class="btn btn-link btn-sm p-0 align-baseline" type="button" data-bs-toggle="collapse" data-bs-target="#editdate-{{ r.contributor.id }}"><i class="bi bi-pencil"></i></button>
+              {% endif %}
+            {% endif %}
+          </div>
         </div>
-      </div>
-      {% if current_user.can_edit %}
-      <form method="post" action="{{ url_for('toggle_payment', contributor_id=r.contributor.id, year=year, month=month) }}">
-        <input type="hidden" name="next" value="{{ url_for('payments', year=year, month=month) }}">
-        <button type="submit" class="btn btn-sm {{ 'btn-success' if r.payment.paid else 'btn-outline-secondary' }}" style="min-width:7rem">
-          {% if r.payment.paid %}<i class="bi bi-check-circle-fill"></i> Paid{% else %}<i class="bi bi-circle"></i> Mark paid{% endif %}
-        </button>
-      </form>
-      {% else %}
+        {% if current_user.can_edit %}
+        <div class="d-flex gap-2 align-items-center">
+          {% if not r.payment.paid %}
+          <input type="date" form="markpaid-{{ r.contributor.id }}" name="paid_on" class="form-control form-control-sm" value="{{ today_iso }}" style="width:9.5rem">
+          {% endif %}
+          <form id="markpaid-{{ r.contributor.id }}" method="post" action="{{ url_for('toggle_payment', contributor_id=r.contributor.id, year=year, month=month) }}">
+            <input type="hidden" name="next" value="{{ url_for('payments', year=year, month=month) }}">
+            <button type="submit" class="btn btn-sm {{ 'btn-success' if r.payment.paid else 'btn-outline-secondary' }}" style="min-width:7rem">
+              {% if r.payment.paid %}<i class="bi bi-check-circle-fill"></i> Paid{% else %}<i class="bi bi-circle"></i> Mark paid{% endif %}
+            </button>
+          </form>
+        </div>
+        {% else %}
         <span class="badge {{ 'bg-success' if r.payment.paid else 'bg-secondary' }}">{{ 'Paid' if r.payment.paid else 'Unpaid' }}</span>
+        {% endif %}
+      </div>
+      {% if r.payment.paid and current_user.can_edit %}
+      <div class="collapse mt-2" id="editdate-{{ r.contributor.id }}">
+        <form method="post" action="{{ url_for('set_payment_date', contributor_id=r.contributor.id, year=year, month=month) }}" class="d-flex gap-2">
+          <input type="hidden" name="next" value="{{ url_for('payments', year=year, month=month) }}">
+          <input type="date" name="paid_on" class="form-control form-control-sm" value="{{ r.payment.paid_on.isoformat() if r.payment.paid_on else today_iso }}" style="width:9.5rem">
+          <button type="submit" class="btn btn-sm btn-outline-primary">Save date</button>
+        </form>
+      </div>
       {% endif %}
     </div>
     {% else %}

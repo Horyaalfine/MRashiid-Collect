@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ c.name }} statement — Monthly Collection{% endblock %}
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2 no-print">
   <h4 class="mb-0"><i class="bi bi-file-earmark-text"></i> {{ c.name }}'s statement</h4>
   <form class="d-flex gap-2" method="get">
     <select name="year" class="form-select form-select-sm" onchange="this.form.submit()">
@@ -9,6 +9,8 @@
       <option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>
       {% endfor %}
     </select>
+    <button class="btn btn-sm btn-outline-secondary" type="button" onclick="window.print()"><i class="bi bi-printer"></i></button>
+    <a class="btn btn-sm btn-outline-success" href="{{ url_for('export_statement_xlsx', contributor_id=c.id, year=year) }}"><i class="bi bi-file-earmark-excel"></i> Excel</a>
   </form>
 </div>
 
@@ -22,7 +24,7 @@
   <div class="card-header">Monthly detail — {{ year }}</div>
   <div class="table-responsive">
     <table class="table table-sm mb-0 align-middle">
-      <thead><tr><th>Month</th><th class="text-end">Due</th><th class="text-center">Status</th><th>Paid on</th><th></th></tr></thead>
+      <thead><tr><th>Month</th><th class="text-end">Due</th><th class="text-center">Status</th><th>Paid on</th><th class="no-print"></th></tr></thead>
       <tbody>
         {% for r in rows %}
         <tr>
@@ -31,12 +33,29 @@
           <td class="text-center">
             {% if r.paid %}<span class="badge bg-success">Paid</span>{% else %}<span class="badge bg-secondary">Unpaid</span>{% endif %}
           </td>
-          <td>{{ r.paid_on.strftime('%d %b %Y') if r.paid_on else '—' }}</td>
-          <td class="text-end">
-            <form method="post" action="{{ url_for('toggle_payment', contributor_id=c.id, year=year, month=r.month) }}">
+          <td>
+            {{ r.paid_on.strftime('%d %b %Y') if r.paid_on else '—' }}
+            {% if r.paid and current_user.can_edit %}
+            <button class="btn btn-link btn-sm p-0 align-baseline no-print" type="button" data-bs-toggle="collapse" data-bs-target="#stmt-editdate-{{ r.month }}"><i class="bi bi-pencil"></i></button>
+            <div class="collapse mt-1" id="stmt-editdate-{{ r.month }}">
+              <form method="post" action="{{ url_for('set_payment_date', contributor_id=c.id, year=year, month=r.month) }}" class="d-flex gap-1">
+                <input type="hidden" name="next" value="{{ url_for('statement', contributor_id=c.id, year=year) }}">
+                <input type="date" name="paid_on" class="form-control form-control-sm" value="{{ r.paid_on.isoformat() }}" style="width:9rem">
+                <button type="submit" class="btn btn-sm btn-outline-primary">Save</button>
+              </form>
+            </div>
+            {% endif %}
+          </td>
+          <td class="text-end no-print">
+            {% if current_user.can_edit %}
+            <form method="post" action="{{ url_for('toggle_payment', contributor_id=c.id, year=year, month=r.month) }}" class="d-flex gap-1 justify-content-end">
               <input type="hidden" name="next" value="{{ url_for('statement', contributor_id=c.id, year=year) }}">
+              {% if not r.paid %}
+              <input type="date" name="paid_on" class="form-control form-control-sm" value="{{ today_iso }}" style="width:9rem">
+              {% endif %}
               <button class="btn btn-sm {{ 'btn-outline-secondary' if r.paid else 'btn-outline-success' }}">{{ 'Mark unpaid' if r.paid else 'Mark paid' }}</button>
             </form>
+            {% endif %}
           </td>
         </tr>
         {% endfor %}

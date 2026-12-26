@@ -16,6 +16,7 @@
       {% endfor %}
     </select>
     <button class="btn btn-sm btn-outline-secondary" type="button" onclick="window.print()"><i class="bi bi-printer"></i></button>
+    <a class="btn btn-sm btn-outline-success" href="{{ url_for('export_reports_xlsx', year=year, month=month) }}"><i class="bi bi-file-earmark-excel"></i> Excel</a>
   </form>
 </div>
 
