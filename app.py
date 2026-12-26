@@ -702,6 +702,21 @@ def add_vehicle_income():
     return redirect(request.form.get("next") or url_for("bajaj_dashboard"))
 
 
+@app.route("/bajaj/income/<int:income_id>/edit", methods=["POST"])
+@editor_required
+def edit_vehicle_income(income_id):
+    i = VehicleIncome.query.get_or_404(income_id)
+    d = _parse_date(request.form.get("date"), default=i.date)
+    amount = request.form.get("amount", "").strip()
+    i.date = d
+    if amount:
+        i.amount = float(amount)
+    i.description = request.form.get("description", "").strip()
+    db.session.commit()
+    flash("Income entry updated.", "success")
+    return redirect(request.form.get("next") or url_for("bajaj_dashboard"))
+
+
 @app.route("/bajaj/income/<int:income_id>/delete", methods=["POST"])
 @editor_required
 def delete_vehicle_income(income_id):
@@ -728,6 +743,25 @@ def add_vehicle_expense():
     db.session.add(VehicleExpense(date=d, description=description, category=category, amount=float(amount)))
     db.session.commit()
     flash("Bajaj expense recorded.", "success")
+    return redirect(request.form.get("next") or url_for("bajaj_dashboard"))
+
+
+@app.route("/bajaj/expenses/<int:expense_id>/edit", methods=["POST"])
+@editor_required
+def edit_vehicle_expense(expense_id):
+    e = VehicleExpense.query.get_or_404(expense_id)
+    description = request.form.get("description", "").strip()
+    if not description:
+        flash("Description is required.", "danger")
+        return redirect(request.form.get("next") or url_for("bajaj_dashboard"))
+    e.date = _parse_date(request.form.get("date"), default=e.date)
+    e.description = description
+    e.category = request.form.get("category", "").strip() or e.category
+    amount = request.form.get("amount", "").strip()
+    if amount:
+        e.amount = float(amount)
+    db.session.commit()
+    flash("Expense entry updated.", "success")
     return redirect(request.form.get("next") or url_for("bajaj_dashboard"))
 
 
@@ -761,6 +795,26 @@ def add_fixed_asset():
     ))
     db.session.commit()
     flash(f"Added fixed asset: {name}.", "success")
+    return redirect(url_for("bajaj_dashboard"))
+
+
+@app.route("/bajaj/assets/<int:asset_id>/edit", methods=["POST"])
+@editor_required
+def edit_fixed_asset(asset_id):
+    a = FixedAsset.query.get_or_404(asset_id)
+    name = request.form.get("name", "").strip()
+    if not name:
+        flash("Asset name is required.", "danger")
+        return redirect(url_for("bajaj_dashboard"))
+    a.name = name
+    a.description = request.form.get("description", "").strip()
+    a.category = request.form.get("category", "").strip() or a.category
+    a.purchase_date = _parse_date(request.form.get("purchase_date"), default=a.purchase_date)
+    cost = request.form.get("cost", "").strip()
+    if cost:
+        a.cost = float(cost)
+    db.session.commit()
+    flash(f"Updated asset: {a.name}.", "success")
     return redirect(url_for("bajaj_dashboard"))
 
 

@@ -64,13 +64,37 @@
       {% endif %}
       <div class="list-group list-group-flush">
         {% for i in recent_income %}
-        <div class="list-group-item d-flex justify-content-between align-items-center">
-          <div><span class="fw-semibold">${{ "%.2f"|format(i.amount) }}</span> — {{ i.date.strftime('%d %b %Y') }}{% if i.description %} &middot; {{ i.description }}{% endif %}</div>
+        <div class="list-group-item">
+          <div class="d-flex justify-content-between align-items-center">
+            <div><span class="fw-semibold">${{ "%.2f"|format(i.amount) }}</span> — {{ i.date.strftime('%d %b %Y') }}{% if i.description %} &middot; {{ i.description }}{% endif %}</div>
+            {% if current_user.can_edit %}
+            <div class="d-flex gap-1">
+              <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#edit-inc-{{ i.id }}"><i class="bi bi-pencil"></i></button>
+              <form method="post" action="{{ url_for('delete_vehicle_income', income_id=i.id) }}" onsubmit="return confirm('Delete this income entry?');">
+                <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
+                <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+              </form>
+            </div>
+            {% endif %}
+          </div>
           {% if current_user.can_edit %}
-          <form method="post" action="{{ url_for('delete_vehicle_income', income_id=i.id) }}" onsubmit="return confirm('Delete this income entry?');">
-            <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
-            <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
-          </form>
+          <div class="collapse mt-2" id="edit-inc-{{ i.id }}">
+            <form method="post" action="{{ url_for('edit_vehicle_income', income_id=i.id) }}" class="row g-2">
+              <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
+              <div class="col-5 col-md-3">
+                <input type="date" name="date" class="form-control form-control-sm" value="{{ i.date.isoformat() }}">
+              </div>
+              <div class="col-4 col-md-2">
+                <input type="number" step="0.01" min="0" name="amount" class="form-control form-control-sm" value="{{ i.amount }}">
+              </div>
+              <div class="col-9 col-md-5">
+                <input type="text" name="description" class="form-control form-control-sm" value="{{ i.description or '' }}" placeholder="Note">
+              </div>
+              <div class="col-3 col-md-2">
+                <button class="btn btn-sm btn-primary w-100" type="submit">Save</button>
+              </div>
+            </form>
+          </div>
           {% endif %}
         </div>
         {% else %}
@@ -110,13 +134,40 @@
       {% endif %}
       <div class="list-group list-group-flush">
         {% for e in recent_expenses %}
-        <div class="list-group-item d-flex justify-content-between align-items-center">
-          <div><span class="fw-semibold">${{ "%.2f"|format(e.amount) }}</span> — {{ e.date.strftime('%d %b %Y') }} &middot; {{ e.description }} <span class="badge bg-light text-dark border">{{ e.category }}</span></div>
+        <div class="list-group-item">
+          <div class="d-flex justify-content-between align-items-center">
+            <div><span class="fw-semibold">${{ "%.2f"|format(e.amount) }}</span> — {{ e.date.strftime('%d %b %Y') }} &middot; {{ e.description }} <span class="badge bg-light text-dark border">{{ e.category }}</span></div>
+            {% if current_user.can_edit %}
+            <div class="d-flex gap-1">
+              <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#edit-exp-{{ e.id }}"><i class="bi bi-pencil"></i></button>
+              <form method="post" action="{{ url_for('delete_vehicle_expense', expense_id=e.id) }}" onsubmit="return confirm('Delete this expense?');">
+                <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
+                <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+              </form>
+            </div>
+            {% endif %}
+          </div>
           {% if current_user.can_edit %}
-          <form method="post" action="{{ url_for('delete_vehicle_expense', expense_id=e.id) }}" onsubmit="return confirm('Delete this expense?');">
-            <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
-            <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
-          </form>
+          <div class="collapse mt-2" id="edit-exp-{{ e.id }}">
+            <form method="post" action="{{ url_for('edit_vehicle_expense', expense_id=e.id) }}" class="row g-2">
+              <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
+              <div class="col-5 col-md-2">
+                <input type="date" name="date" class="form-control form-control-sm" value="{{ e.date.isoformat() }}">
+              </div>
+              <div class="col-4 col-md-2">
+                <input type="number" step="0.01" min="0" name="amount" class="form-control form-control-sm" value="{{ e.amount }}">
+              </div>
+              <div class="col-9 col-md-4">
+                <input type="text" name="description" class="form-control form-control-sm" value="{{ e.description }}">
+              </div>
+              <div class="col-9 col-md-3">
+                <input type="text" name="category" class="form-control form-control-sm" value="{{ e.category }}" list="bajaj-cats">
+              </div>
+              <div class="col-3 col-md-1">
+                <button class="btn btn-sm btn-primary w-100" type="submit">Save</button>
+              </div>
+            </form>
+          </div>
           {% endif %}
         </div>
         {% else %}
@@ -170,12 +221,41 @@
           <td class="text-end">${{ "%.2f"|format(a.cost) }}</td>
           <td class="text-end">
             {% if current_user.can_edit %}
-            <form method="post" action="{{ url_for('delete_fixed_asset', asset_id=a.id) }}" onsubmit="return confirm('Delete this asset record?');">
-              <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
-            </form>
+            <div class="d-flex gap-1 justify-content-end">
+              <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#edit-asset-{{ a.id }}"><i class="bi bi-pencil"></i></button>
+              <form method="post" action="{{ url_for('delete_fixed_asset', asset_id=a.id) }}" onsubmit="return confirm('Delete this asset record?');">
+                <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+              </form>
+            </div>
             {% endif %}
           </td>
         </tr>
+        {% if current_user.can_edit %}
+        <tr class="collapse" id="edit-asset-{{ a.id }}">
+          <td colspan="5">
+            <form method="post" action="{{ url_for('edit_fixed_asset', asset_id=a.id) }}" class="row g-2">
+              <div class="col-12 col-md-3">
+                <input type="text" name="name" class="form-control form-control-sm" value="{{ a.name }}">
+              </div>
+              <div class="col-6 col-md-2">
+                <input type="number" step="0.01" min="0" name="cost" class="form-control form-control-sm" value="{{ a.cost }}">
+              </div>
+              <div class="col-6 col-md-2">
+                <input type="date" name="purchase_date" class="form-control form-control-sm" value="{{ a.purchase_date.isoformat() }}">
+              </div>
+              <div class="col-6 col-md-2">
+                <input type="text" name="category" class="form-control form-control-sm" value="{{ a.category }}">
+              </div>
+              <div class="col-6 col-md-2">
+                <input type="text" name="description" class="form-control form-control-sm" value="{{ a.description or '' }}" placeholder="Notes">
+              </div>
+              <div class="col-12 col-md-1">
+                <button class="btn btn-sm btn-primary w-100" type="submit">Save</button>
+              </div>
+            </form>
+          </td>
+        </tr>
+        {% endif %}
         {% else %}
         <tr><td colspan="5" class="text-center text-muted py-3">No fixed assets recorded yet — add the Bajaj's purchase cost above.</td></tr>
         {% endfor %}
