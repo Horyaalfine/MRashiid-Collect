@@ -67,6 +67,9 @@ class Contributor(db.Model):
     payments = db.relationship(
         "Payment", backref="contributor", cascade="all, delete-orphan", lazy="dynamic"
     )
+    rates = db.relationship(
+        "ContributionRate", backref="contributor", cascade="all, delete-orphan", lazy="dynamic"
+    )
 
     def payment_for(self, year, month):
         return self.payments.filter_by(year=year, month=month).first()
@@ -97,6 +100,38 @@ class Contributor(db.Model):
         for p in q:
             total += float(p.amount)
         return total
+
+    def rate_on(self, year, month):
+        """The monthly rate that applied for a given year/month, based on rate-change
+        history. Falls back to the current monthly_amount if no history exists yet."""
+        target = year * 12 + month
+        best = None
+        for r in self.rates:
+            key = r.effective_from.year * 12 + r.effective_from.month
+            if key <= target and (best is None or key > (best.effective_from.year * 12 + best.effective_from.month)):
+                best = r
+        return float(best.amount) if best else float(self.monthly_amount)
+
+    @property
+    def current_rate(self):
+        today = date.today()
+        return self.rate_on(today.year, today.month)
+
+    @property
+    def rate_history(self):
+        return sorted(self.rates, key=lambda r: r.effective_from, reverse=True)
+
+
+class ContributionRate(db.Model):
+    """History of monthly-contribution rate changes for a contributor."""
+    __tablename__ = "contribution_rates"
+
+    id = db.Column(db.Integer, primary_key=True)
+    contributor_id = db.Column(db.Integer, db.ForeignKey("contributors.id"), nullable=False)
+    amount = db.Column(db.Numeric(10, 2), nullable=False)
+    effective_from = db.Column(db.Date, nullable=False)
+    note = db.Column(db.String(255))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
 class Payment(db.Model):

@@ -42,11 +42,12 @@
             <a href="{{ url_for('statement', contributor_id=c.id) }}">{{ c.name }}</a>
             {% if not c.active %}<span class="badge bg-secondary ms-1">Inactive</span>{% endif %}
           </div>
-          <div class="small text-muted">${{ "%.2f"|format(c.monthly_amount) }}/month{% if c.phone %} &middot; {{ c.phone }}{% endif %}{% if c.notes %} &middot; {{ c.notes }}{% endif %}</div>
+          <div class="small text-muted">${{ "%.2f"|format(c.current_rate) }}/month{% if c.phone %} &middot; {{ c.phone }}{% endif %}{% if c.notes %} &middot; {{ c.notes }}{% endif %}</div>
         </div>
         {% if current_user.can_edit %}
         <div class="d-flex gap-1">
-          <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#edit-{{ c.id }}"><i class="bi bi-pencil"></i></button>
+          <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#edit-{{ c.id }}" title="Edit details"><i class="bi bi-pencil"></i></button>
+          <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#rate-{{ c.id }}" title="Change rate"><i class="bi bi-cash-coin"></i></button>
           <form method="post" action="{{ url_for('toggle_contributor_active', contributor_id=c.id) }}">
             <button class="btn btn-sm btn-outline-secondary" type="submit">{{ 'Reactivate' if not c.active else 'Deactivate' }}</button>
           </form>
@@ -59,22 +60,60 @@
       {% if current_user.can_edit %}
       <div class="collapse mt-2" id="edit-{{ c.id }}">
         <form method="post" action="{{ url_for('edit_contributor', contributor_id=c.id) }}" class="row g-2">
-          <div class="col-12 col-md-4">
+          <div class="col-12 col-md-5">
             <input type="text" name="name" class="form-control form-control-sm" value="{{ c.name }}">
           </div>
-          <div class="col-6 col-md-2">
-            <input type="number" step="0.01" min="0" name="monthly_amount" class="form-control form-control-sm" value="{{ c.monthly_amount }}">
-          </div>
-          <div class="col-6 col-md-2">
-            <input type="text" name="phone" class="form-control form-control-sm" value="{{ c.phone or '' }}">
+          <div class="col-6 col-md-3">
+            <input type="text" name="phone" class="form-control form-control-sm" value="{{ c.phone or '' }}" placeholder="Phone">
           </div>
           <div class="col-12 col-md-3">
-            <input type="text" name="notes" class="form-control form-control-sm" value="{{ c.notes or '' }}">
+            <input type="text" name="notes" class="form-control form-control-sm" value="{{ c.notes or '' }}" placeholder="Notes">
           </div>
           <div class="col-12 col-md-1">
             <button class="btn btn-sm btn-primary w-100" type="submit">Save</button>
           </div>
         </form>
+      </div>
+      <div class="collapse mt-2" id="rate-{{ c.id }}">
+        <form method="post" action="{{ url_for('change_contributor_rate', contributor_id=c.id) }}" class="row g-2 align-items-end">
+          <div class="col-6 col-md-2">
+            <label class="form-label small mb-0">New $/month</label>
+            <input type="number" step="0.01" min="0" name="amount" class="form-control form-control-sm" placeholder="{{ c.current_rate }}" required>
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label small mb-0">Starts from</label>
+            <input type="date" name="effective_from" class="form-control form-control-sm" value="{{ today_iso }}" required>
+          </div>
+          <div class="col-12 col-md-4">
+            <label class="form-label small mb-0">Reason (optional)</label>
+            <input type="text" name="note" class="form-control form-control-sm" placeholder="e.g. agreed increase">
+          </div>
+          <div class="col-6 col-md-2">
+            <button class="btn btn-sm btn-primary w-100" type="submit">Save rate</button>
+          </div>
+        </form>
+        {% set history = c.rate_history %}
+        {% if history %}
+        <table class="table table-sm mt-2 mb-0">
+          <thead><tr><th>From</th><th>Amount</th><th>Note</th><th></th></tr></thead>
+          <tbody>
+            {% for r in history %}
+            <tr>
+              <td>{{ r.effective_from.strftime('%d %b %Y') }}{% if loop.first %} <span class="badge bg-primary">current</span>{% endif %}</td>
+              <td>${{ "%.2f"|format(r.amount) }}</td>
+              <td class="text-muted small">{{ r.note or '' }}</td>
+              <td class="text-end">
+                {% if history|length > 1 %}
+                <form method="post" action="{{ url_for('delete_contributor_rate', contributor_id=c.id, rate_id=r.id) }}" onsubmit="return confirm('Remove this rate entry?');">
+                  <button class="btn btn-sm btn-outline-danger py-0"><i class="bi bi-x"></i></button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
       </div>
       {% endif %}
     </div>

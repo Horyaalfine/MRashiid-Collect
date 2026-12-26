@@ -18,7 +18,7 @@ from calendar import monthrange
 
 from models import (
     db, Contributor, Payment, Expense, MONTH_NAMES, VehicleIncome, VehicleExpense,
-    FixedAsset, User, ROLES, ROLE_LABELS,
+    FixedAsset, User, ROLES, ROLE_LABELS, ContributionRate,
 )
 
 app = Flask(__name__)
@@ -206,7 +206,7 @@ def get_or_create_payment(contributor, year, month):
             contributor_id=contributor.id,
             year=year,
             month=month,
-            amount=contributor.monthly_amount,
+            amount=contributor.rate_on(year, month),
             paid=False,
         )
         db.session.add(p)
@@ -223,7 +223,7 @@ def ensure_payments_exist(year):
             if not c.payment_for(year, m):
                 db.session.add(Payment(
                     contributor_id=c.id, year=year, month=m,
-                    amount=c.monthly_amount, paid=False,
+                    amount=c.rate_on(year, m), paid=False,
                 ))
                 changed = True
     if changed:
@@ -274,7 +274,7 @@ def dashboard():
     collected_total = 0.0
     for c in contributors:
         p = c.payment_for(year, month)
-        due = float(p.amount) if p else float(c.monthly_amount)
+        due = float(p.amount) if p else c.rate_on(year, month)
         paid = bool(p and p.paid)
         expected_total += due
         if paid:
@@ -376,7 +376,7 @@ def payments():
 @login_required
 def contributors():
     people = Contributor.query.order_by(Contributor.active.desc(), Contributor.name).all()
-    return render_template("contributors.html", people=people)
+    return render_template("contributors.html", people=people, today_iso=date.today().isoformat())
 
 
 @app.route("/contributors/add", methods=["POST"])
@@ -391,6 +391,12 @@ def add_contributor():
         return redirect(url_for("contributors"))
     c = Contributor(name=name, monthly_amount=float(amount), phone=phone, notes=notes)
     db.session.add(c)
+    db.session.flush()
+    db.session.add(ContributionRate(
+        contributor_id=c.id, amount=float(amount),
+        effective_from=c.joined_on or date.today(),
+        note="Initial rate",
+    ))
     db.session.commit()
 
     # backfill payment rows for the current year so they show immediately
@@ -404,13 +410,56 @@ def add_contributor():
 def edit_contributor(contributor_id):
     c = Contributor.query.get_or_404(contributor_id)
     c.name = request.form.get("name", c.name).strip()
-    amount = request.form.get("monthly_amount")
-    if amount:
-        c.monthly_amount = float(amount)
     c.phone = request.form.get("phone", "").strip()
     c.notes = request.form.get("notes", "").strip()
     db.session.commit()
     flash(f"Updated {c.name}.", "success")
+    return redirect(url_for("contributors"))
+
+
+def _recalc_unpaid_payments(c):
+    """After a rate change, recompute amounts for payment rows that aren't paid yet."""
+    for p in c.payments.filter_by(paid=False):
+        p.amount = c.rate_on(p.year, p.month)
+
+
+@app.route("/contributors/<int:contributor_id>/rate", methods=["POST"])
+@editor_required
+def change_contributor_rate(contributor_id):
+    c = Contributor.query.get_or_404(contributor_id)
+    amount = request.form.get("amount", "").strip()
+    effective_from = _parse_date(request.form.get("effective_from"))
+    note = request.form.get("note", "").strip()
+    if not amount or not effective_from:
+        flash("Enter the new amount and the date the new rate starts.", "danger")
+        return redirect(url_for("contributors"))
+    db.session.add(ContributionRate(
+        contributor_id=c.id, amount=float(amount),
+        effective_from=effective_from, note=note,
+    ))
+    db.session.commit()
+    # keep the headline monthly_amount in step with whatever rate is current today
+    c.monthly_amount = c.current_rate
+    _recalc_unpaid_payments(c)
+    db.session.commit()
+    flash(f"{c.name}'s rate is now ${float(amount):.2f}, effective {effective_from.strftime('%d %b %Y')}.", "success")
+    return redirect(url_for("contributors"))
+
+
+@app.route("/contributors/<int:contributor_id>/rate/<int:rate_id>/delete", methods=["POST"])
+@editor_required
+def delete_contributor_rate(contributor_id, rate_id):
+    c = Contributor.query.get_or_404(contributor_id)
+    r = ContributionRate.query.filter_by(id=rate_id, contributor_id=c.id).first_or_404()
+    if c.rates.count() <= 1:
+        flash("A contributor needs at least one rate on record.", "danger")
+        return redirect(url_for("contributors"))
+    db.session.delete(r)
+    db.session.commit()
+    c.monthly_amount = c.current_rate
+    _recalc_unpaid_payments(c)
+    db.session.commit()
+    flash("Rate entry removed.", "success")
     return redirect(url_for("contributors"))
 
 
@@ -445,7 +494,7 @@ def compute_statement(contributor_id, year):
         rows.append({
             "month": m, "month_name": MONTH_NAMES[m - 1],
             "payment": p,
-            "due": float(p.amount) if p else float(c.monthly_amount),
+            "due": float(p.amount) if p else c.rate_on(year, m),
             "paid": bool(p and p.paid),
             "paid_on": p.paid_on if p else None,
         })
@@ -583,7 +632,7 @@ def compute_reports(year, month):
     for c in contributors:
         if month:
             p = c.payment_for(year, month)
-            due = float(p.amount) if p else float(c.monthly_amount)
+            due = float(p.amount) if p else c.rate_on(year, month)
             paid = bool(p and p.paid)
             per_contributor.append({"name": c.name, "due": due, "paid_amount": due if paid else 0,
                                      "outstanding": 0 if paid else due, "status": "Paid" if paid else "Unpaid"})
@@ -636,6 +685,52 @@ def export_reports_xlsx():
             ("Per contributor", ["Name", "Due", "Paid", "Outstanding", "Status"], per_contrib_rows),
         ],
         f"collection_report_{suffix}.xlsx",
+    )
+
+
+def compute_balance_report():
+    """Group cash position: money collected from contributors vs. money spent on
+    group expenses, year by year, with a running balance (cash in hand)."""
+    years = db.session.query(Payment.year).distinct().all()
+    years = sorted(set([y for (y,) in years]) | set(
+        y for (y,) in db.session.query(extract("year", Expense.date)).distinct().all() if y is not None
+    ))
+    if not years:
+        years = [date.today().year]
+
+    rows = []
+    running = 0.0
+    for y in years:
+        collected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
+            .filter(Payment.year == y, Payment.paid.is_(True)).scalar() or 0
+        spent = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
+            .filter(extract("year", Expense.date) == y).scalar() or 0
+        collected, spent = float(collected), float(spent)
+        net = collected - spent
+        running += net
+        rows.append({"year": y, "in": collected, "out": spent, "net": net, "balance": running})
+
+    total_in = sum(r["in"] for r in rows)
+    total_out = sum(r["out"] for r in rows)
+    return {"rows": rows, "total_in": total_in, "total_out": total_out, "balance": total_in - total_out}
+
+
+@app.route("/reports/balance")
+@login_required
+def balance_report():
+    ctx = compute_balance_report()
+    return render_template("balance_report.html", **ctx)
+
+
+@app.route("/reports/balance/export.xlsx")
+@login_required
+def export_balance_report_xlsx():
+    ctx = compute_balance_report()
+    rows = [[r["year"], r["in"], r["out"], r["net"], r["balance"]] for r in ctx["rows"]]
+    rows.append(["Total", ctx["total_in"], ctx["total_out"], ctx["total_in"] - ctx["total_out"], ctx["balance"]])
+    return build_xlsx(
+        [("Cash position", ["Year", "Money in", "Money out", "Net", "Balance"], rows)],
+        "group_balance_report.xlsx",
     )
 
 
@@ -923,6 +1018,9 @@ def seed_if_empty():
     db.session.commit()
 
     for c in contributors:
+        db.session.add(ContributionRate(
+            contributor_id=c.id, amount=30, effective_from=date(2025, 1, 1), note="Initial rate",
+        ))
         for m in range(1, 13):
             db.session.add(Payment(
                 contributor_id=c.id, year=2025, month=m, amount=30,
@@ -937,6 +1035,21 @@ def seed_if_empty():
         category="Vehicle", cost=2340, purchase_date=date(2025, 1, 1),
     ))
     db.session.commit()
+
+
+def backfill_rate_history():
+    """For contributors created before rate history existed, seed one rate entry
+    from their current monthly_amount so reports keep working."""
+    changed = False
+    for c in Contributor.query.all():
+        if c.rates.count() == 0:
+            db.session.add(ContributionRate(
+                contributor_id=c.id, amount=c.monthly_amount,
+                effective_from=c.joined_on or date(2025, 1, 1), note="Initial rate",
+            ))
+            changed = True
+    if changed:
+        db.session.commit()
 
 
 def seed_admin_if_empty():
@@ -959,6 +1072,7 @@ def seed_admin_if_empty():
 with app.app_context():
     db.create_all()
     seed_if_empty()
+    backfill_rate_history()
     seed_admin_if_empty()
 
 
