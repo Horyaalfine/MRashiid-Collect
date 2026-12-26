@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Bajaj reports — Monthly Collection{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2 no-print">
+  <h4 class="mb-0"><i class="bi bi-bar-chart-line"></i> Bajaj reports</h4>
+  <form class="d-flex gap-2 flex-wrap" method="get">
+    <select name="period" class="form-select form-select-sm" onchange="this.form.submit()">
+      <option value="day" {{ 'selected' if period == 'day' }}>Daily</option>
+      <option value="month" {{ 'selected' if period == 'month' }}>Monthly</option>
+      <option value="year" {{ 'selected' if period == 'year' }}>Yearly</option>
+    </select>
+    {% if period == 'day' %}
+      <input type="date" name="day" class="form-control form-control-sm" value="{{ day.isoformat() }}" onchange="this.form.submit()">
+    {% else %}
+      {% if period == 'month' %}
+      <select name="month" class="form-select form-select-sm" onchange="this.form.submit()">
+        {% for num, name in months %}<option value="{{ num }}" {{ 'selected' if num == month }}>{{ name }}</option>{% endfor %}
+      </select>
+      {% endif %}
+      <select name="year" class="form-select form-select-sm" onchange="this.form.submit()">
+        {% for y in years %}<option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>{% endfor %}
+      </select>
+    {% endif %}
+    <button class="btn btn-sm btn-outline-secondary" type="button" onclick="window.print()"><i class="bi bi-printer"></i></button>
+  </form>
+</div>
+
+<div class="row g-2 mb-3">
+  <div class="col-4"><div class="card stat-card text-bg-success h-100"><div class="card-body"><div class="small opacity-75">Income</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(total_income) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card text-bg-warning h-100"><div class="card-body"><div class="small opacity-75">Expenses</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(total_expense) }}</div></div></div></div>
+  <div class="col-4"><div class="card stat-card {{ 'text-bg-dark' if net >= 0 else 'text-bg-danger' }} h-100"><div class="card-body"><div class="small opacity-75">Net</div><div class="fs-5 fw-bold">£{{ "%.2f"|format(net) }}</div></div></div></div>
+</div>
+
+{% if period == 'day' %}
+<div class="row g-3">
+  <div class="col-12 col-md-6">
+    <div class="card">
+      <div class="card-header">Income — {{ day.strftime('%d %b %Y') }}</div>
+      <table class="table table-sm mb-0"><tbody>
+        {% for i in income_items %}<tr><td>{{ i.description or '—' }}</td><td class="text-end">£{{ "%.2f"|format(i.amount) }}</td></tr>
+        {% else %}<tr><td class="text-center text-muted py-3">No income that day.</td></tr>{% endfor %}
+      </tbody></table>
+    </div>
+  </div>
+  <div class="col-12 col-md-6">
+    <div class="card">
+      <div class="card-header">Expenses — {{ day.strftime('%d %b %Y') }}</div>
+      <table class="table table-sm mb-0"><tbody>
+        {% for e in expense_items %}<tr><td>{{ e.description }} <span class="badge bg-light text-dark border">{{ e.category }}</span></td><td class="text-end">£{{ "%.2f"|format(e.amount) }}</td></tr>
+        {% else %}<tr><td class="text-center text-muted py-3">No expenses that day.</td></tr>{% endfor %}
+      </tbody></table>
+    </div>
+  </div>
+</div>
+
+{% else %}
+<div class="card">
+  <div class="card-header">{{ 'Day-by-day — ' ~ months[month-1][1] ~ ' ' ~ year if period == 'month' else 'Month-by-month — ' ~ year }}</div>
+  <div class="table-responsive">
+    <table class="table table-sm mb-0 align-middle">
+      <thead><tr><th>{{ 'Day' if period == 'month' else 'Month' }}</th><th class="text-end">Income</th><th class="text-end">Expenses</th><th class="text-end">Net</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>{{ r.label }}</td>
+          <td class="text-end">£{{ "%.2f"|format(r.income) }}</td>
+          <td class="text-end">£{{ "%.2f"|format(r.expense) }}</td>
+          <td class="text-end fw-semibold {{ 'text-danger' if r.net < 0 }}">£{{ "%.2f"|format(r.net) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

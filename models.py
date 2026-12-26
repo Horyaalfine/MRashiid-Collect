@@ -85,3 +85,40 @@ class Expense(db.Model):
     category = db.Column(db.String(100), default="General")
     amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+# ------------------------------------------------------------- Bajaj -------
+class VehicleIncome(db.Model):
+    """Daily income for the group's Bajaj (tuk-tuk)."""
+    __tablename__ = "vehicle_income"
+
+    id = db.Column(db.Integer, primary_key=True)
+    date = db.Column(db.Date, nullable=False, default=date.today)
+    description = db.Column(db.String(255))
+    amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class VehicleExpense(db.Model):
+    """Daily running expenses for the group's Bajaj (fuel, repairs, etc.)."""
+    __tablename__ = "vehicle_expenses"
+
+    id = db.Column(db.Integer, primary_key=True)
+    date = db.Column(db.Date, nullable=False, default=date.today)
+    description = db.Column(db.String(255), nullable=False)
+    category = db.Column(db.String(100), default="Fuel")
+    amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class FixedAsset(db.Model):
+    """Capital assets owned by the group, e.g. the Bajaj itself."""
+    __tablename__ = "fixed_assets"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(150), nullable=False)
+    description = db.Column(db.String(255))
+    category = db.Column(db.String(100), default="Vehicle")
+    cost = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    purchase_date = db.Column(db.Date, nullable=False, default=date.today)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)

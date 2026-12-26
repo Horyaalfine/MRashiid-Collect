@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% block title %}Bajaj — Monthly Collection{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h4 class="mb-0"><i class="bi bi-truck-front"></i> Bajaj</h4>
+  <a href="{{ url_for('bajaj_reports') }}" class="btn btn-sm btn-outline-primary"><i class="bi bi-bar-chart-line"></i> Reports</a>
+</div>
+
+<div class="row g-2 mb-3">
+  <div class="col-6 col-md-3">
+    <div class="card stat-card text-bg-primary h-100"><div class="card-body">
+      <div class="small opacity-75">Today</div>
+      <div class="fs-5 fw-bold">£{{ "%.2f"|format(day_net) }}</div>
+      <div class="small opacity-75">in £{{ "%.2f"|format(day_income) }} / out £{{ "%.2f"|format(day_expense) }}</div>
+    </div></div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card stat-card text-bg-success h-100"><div class="card-body">
+      <div class="small opacity-75">This month</div>
+      <div class="fs-5 fw-bold">£{{ "%.2f"|format(month_net) }}</div>
+      <div class="small opacity-75">in £{{ "%.2f"|format(month_income) }} / out £{{ "%.2f"|format(month_expense) }}</div>
+    </div></div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card stat-card text-bg-warning h-100"><div class="card-body">
+      <div class="small opacity-75">This year</div>
+      <div class="fs-5 fw-bold">£{{ "%.2f"|format(year_net) }}</div>
+      <div class="small opacity-75">in £{{ "%.2f"|format(year_income) }} / out £{{ "%.2f"|format(year_expense) }}</div>
+    </div></div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card stat-card text-bg-dark h-100"><div class="card-body">
+      <div class="small opacity-75">Fixed assets (cost)</div>
+      <div class="fs-5 fw-bold">£{{ "%.2f"|format(total_assets) }}</div>
+      <div class="small opacity-75">lifetime profit £{{ "%.2f"|format(lifetime_net) }}</div>
+    </div></div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-lg-6">
+    <div class="card mb-3">
+      <div class="card-header">Record daily income</div>
+      <div class="card-body">
+        <form method="post" action="{{ url_for('add_vehicle_income') }}" class="row g-2 align-items-end">
+          <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
+          <div class="col-5">
+            <label class="form-label small mb-0">Date</label>
+            <input type="date" name="date" class="form-control" value="{{ today.isoformat() }}" required>
+          </div>
+          <div class="col-4">
+            <label class="form-label small mb-0">Amount £</label>
+            <input type="number" step="0.01" min="0" name="amount" class="form-control" required>
+          </div>
+          <div class="col-3">
+            <button class="btn btn-success w-100" type="submit"><i class="bi bi-plus-lg"></i></button>
+          </div>
+          <div class="col-12">
+            <input type="text" name="description" class="form-control form-control-sm" placeholder="Note (optional)">
+          </div>
+        </form>
+      </div>
+      <div class="list-group list-group-flush">
+        {% for i in recent_income %}
+        <div class="list-group-item d-flex justify-content-between align-items-center">
+          <div><span class="fw-semibold">£{{ "%.2f"|format(i.amount) }}</span> — {{ i.date.strftime('%d %b %Y') }}{% if i.description %} &middot; {{ i.description }}{% endif %}</div>
+          <form method="post" action="{{ url_for('delete_vehicle_income', income_id=i.id) }}" onsubmit="return confirm('Delete this income entry?');">
+            <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
+            <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+          </form>
+        </div>
+        {% else %}
+        <div class="list-group-item text-center text-muted py-3">No income recorded yet.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-6">
+    <div class="card mb-3">
+      <div class="card-header">Record daily expense</div>
+      <div class="card-body">
+        <form method="post" action="{{ url_for('add_vehicle_expense') }}" class="row g-2 align-items-end">
+          <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
+          <div class="col-5">
+            <label class="form-label small mb-0">Date</label>
+            <input type="date" name="date" class="form-control" value="{{ today.isoformat() }}" required>
+          </div>
+          <div class="col-4">
+            <label class="form-label small mb-0">Amount £</label>
+            <input type="number" step="0.01" min="0" name="amount" class="form-control" required>
+          </div>
+          <div class="col-3">
+            <button class="btn btn-warning w-100" type="submit"><i class="bi bi-plus-lg"></i></button>
+          </div>
+          <div class="col-7">
+            <input type="text" name="description" class="form-control form-control-sm" placeholder="Description" required>
+          </div>
+          <div class="col-5">
+            <input type="text" name="category" class="form-control form-control-sm" value="Fuel" list="bajaj-cats">
+            <datalist id="bajaj-cats"><option value="Fuel"><option value="Repairs"><option value="Insurance"><option value="Servicing"><option value="Other"></datalist>
+          </div>
+        </form>
+      </div>
+      <div class="list-group list-group-flush">
+        {% for e in recent_expenses %}
+        <div class="list-group-item d-flex justify-content-between align-items-center">
+          <div><span class="fw-semibold">£{{ "%.2f"|format(e.amount) }}</span> — {{ e.date.strftime('%d %b %Y') }} &middot; {{ e.description }} <span class="badge bg-light text-dark border">{{ e.category }}</span></div>
+          <form method="post" action="{{ url_for('delete_vehicle_expense', expense_id=e.id) }}" onsubmit="return confirm('Delete this expense?');">
+            <input type="hidden" name="next" value="{{ url_for('bajaj_dashboard') }}">
+            <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+          </form>
+        </div>
+        {% else %}
+        <div class="list-group-item text-center text-muted py-3">No expenses recorded yet.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">Fixed assets (capital)</div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('add_fixed_asset') }}" class="row g-2 align-items-end">
+      <div class="col-12 col-md-3">
+        <label class="form-label small mb-0">Asset name</label>
+        <input type="text" name="name" class="form-control" value="Bajaj Tuk-Tuk" required>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label small mb-0">Cost £</label>
+        <input type="number" step="0.01" min="0" name="cost" class="form-control" required>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label small mb-0">Purchase date</label>
+        <input type="date" name="purchase_date" class="form-control" value="{{ today.isoformat() }}" required>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label small mb-0">Category</label>
+        <input type="text" name="category" class="form-control" value="Vehicle">
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label small mb-0">Notes</label>
+        <input type="text" name="description" class="form-control">
+      </div>
+      <div class="col-12 col-md-1">
+        <button class="btn btn-primary w-100" type="submit"><i class="bi bi-plus-lg"></i></button>
+      </div>
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm mb-0 align-middle">
+      <thead><tr><th>Asset</th><th>Category</th><th>Purchased</th><th class="text-end">Cost</th><th></th></tr></thead>
+      <tbody>
+        {% for a in assets %}
+        <tr>
+          <td>{{ a.name }}{% if a.description %}<div class="small text-muted">{{ a.description }}</div>{% endif %}</td>
+          <td>{{ a.category }}</td>
+          <td>{{ a.purchase_date.strftime('%d %b %Y') }}</td>
+          <td class="text-end">£{{ "%.2f"|format(a.cost) }}</td>
+          <td class="text-end">
+            <form method="post" action="{{ url_for('delete_fixed_asset', asset_id=a.id) }}" onsubmit="return confirm('Delete this asset record?');">
+              <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="text-center text-muted py-3">No fixed assets recorded yet — add the Bajaj's purchase cost above.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
