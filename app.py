@@ -757,6 +757,111 @@ def export_reports_xlsx():
     )
 
 
+def compute_contributor_report(fy, fm, ty, tm):
+    """Per-contributor paid/outstanding report across an arbitrary month range
+    (from fy/fm to ty/tm inclusive), in both summary (totals per contributor)
+    and detailed (every period in range) shapes."""
+    for y in range(fy, ty + 1):
+        ensure_payments_exist(y)
+    start_key = fy * 12 + fm
+    end_key = ty * 12 + tm
+    contributors = Contributor.query.order_by(Contributor.name).all()
+    summary = []
+    detailed = []
+    for c in contributors:
+        pmts = [p for p in c.payments if start_key <= (p.year * 12 + p.month) <= end_key]
+        if not pmts:
+            continue
+        pmts.sort(key=lambda p: (p.year, p.month))
+        due = sum(float(p.amount) for p in pmts)
+        paid_amt = sum(float(p.amount) for p in pmts if p.paid)
+        outstanding = due - paid_amt
+        row = {
+            "name": c.name, "due": due, "paid_amount": paid_amt, "outstanding": outstanding,
+            "status": "Paid up" if outstanding <= 0.0001 else "Outstanding",
+        }
+        summary.append(row)
+        detailed.append({
+            **row,
+            "rows": [
+                {
+                    "period": f"{MONTH_NAMES[p.month - 1]} {p.year}",
+                    "due": float(p.amount), "paid": bool(p.paid),
+                    "paid_on": p.paid_on,
+                }
+                for p in pmts
+            ],
+        })
+    total_due = sum(r["due"] for r in summary)
+    total_paid = sum(r["paid_amount"] for r in summary)
+    return {
+        "summary": summary, "detailed": detailed,
+        "total_due": total_due, "total_paid": total_paid,
+        "total_outstanding": total_due - total_paid,
+    }
+
+
+def _clamp_period(fy, fm, ty, tm):
+    fm = min(max(fm, 1), 12)
+    tm = min(max(tm, 1), 12)
+    if fy * 12 + fm > ty * 12 + tm:
+        fy, fm, ty, tm = ty, tm, fy, fm
+    return fy, fm, ty, tm
+
+
+@app.route("/reports/contributors")
+@login_required
+def contributor_report():
+    today = date.today()
+    fy = request.args.get("from_year", today.year, type=int)
+    fm = request.args.get("from_month", 1, type=int)
+    ty = request.args.get("to_year", today.year, type=int)
+    tm = request.args.get("to_month", today.month, type=int)
+    view = request.args.get("view", "summary")
+    if view not in ("summary", "detailed"):
+        view = "summary"
+    fy, fm, ty, tm = _clamp_period(fy, fm, ty, tm)
+    ctx = compute_contributor_report(fy, fm, ty, tm)
+    return render_template(
+        "contributor_report.html", fy=fy, fm=fm, ty=ty, tm=tm, view=view,
+        years=available_years(), month_names=MONTH_NAMES,
+        months=list(enumerate(MONTH_NAMES, start=1)), **ctx
+    )
+
+
+@app.route("/reports/contributors/export.xlsx")
+@login_required
+def export_contributor_report_xlsx():
+    today = date.today()
+    fy = request.args.get("from_year", today.year, type=int)
+    fm = request.args.get("from_month", 1, type=int)
+    ty = request.args.get("to_year", today.year, type=int)
+    tm = request.args.get("to_month", today.month, type=int)
+    fy, fm, ty, tm = _clamp_period(fy, fm, ty, tm)
+    ctx = compute_contributor_report(fy, fm, ty, tm)
+
+    summary_rows = [[r["name"], r["due"], r["paid_amount"], r["outstanding"], r["status"]]
+                     for r in ctx["summary"]]
+    summary_rows.append(["Total", ctx["total_due"], ctx["total_paid"], ctx["total_outstanding"], ""])
+
+    detailed_rows = []
+    for r in ctx["detailed"]:
+        for row in r["rows"]:
+            detailed_rows.append([
+                r["name"], row["period"], row["due"], "Paid" if row["paid"] else "Unpaid",
+                row["paid_on"].isoformat() if row["paid_on"] else "",
+            ])
+
+    suffix = f"{MONTH_NAMES[fm-1]}_{fy}_to_{MONTH_NAMES[tm-1]}_{ty}"
+    return build_xlsx(
+        [
+            ("Summary", ["Name", "Due", "Paid", "Outstanding", "Status"], summary_rows),
+            ("Detailed", ["Name", "Period", "Due", "Status", "Paid on"], detailed_rows),
+        ],
+        f"contributor_report_{suffix}.xlsx",
+    )
+
+
 def compute_balance_report():
     """Group cash position: money collected from contributors vs. money spent on
     group expenses, year by year, with a running balance (cash in hand)."""
