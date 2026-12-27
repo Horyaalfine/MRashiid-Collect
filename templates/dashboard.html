@@ -98,6 +98,15 @@
         <tr><td colspan="3" class="text-center text-muted py-3">No contributors yet. <a href="{{ url_for('contributors') }}">Add one</a>.</td></tr>
         {% endfor %}
       </tbody>
+      {% if rows %}
+      <tfoot>
+        <tr class="fw-bold table-light">
+          <td>Total</td>
+          <td class="text-end">${{ "%.2f"|format(expected_total) }}</td>
+          <td class="text-center">${{ "%.2f"|format(collected_total) }} collected</td>
+        </tr>
+      </tfoot>
+      {% endif %}
     </table>
   </div>
 </div>
