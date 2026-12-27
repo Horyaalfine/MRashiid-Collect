@@ -412,7 +412,10 @@ def payments():
 @login_required
 def contributors():
     people = Contributor.query.order_by(Contributor.active.desc(), Contributor.name).all()
-    return render_template("contributors.html", people=people, today_iso=date.today().isoformat())
+    return render_template(
+        "contributors.html", people=people,
+        today_iso=date.today().isoformat(), today_date=date.today(),
+    )
 
 
 @app.route("/contributors/add", methods=["POST"])

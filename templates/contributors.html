@@ -103,7 +103,13 @@
           <tbody>
             {% for r in history %}
             <tr>
-              <td>{{ r.effective_from.strftime('%d %b %Y') }}{% if loop.first %} <span class="badge bg-primary">current</span>{% endif %}</td>
+              <td>{{ r.effective_from.strftime('%d %b %Y') }}
+                {% if r.id == c.current_rate_id %}
+                  <span class="badge bg-primary">current</span>
+                {% elif r.effective_from > today_date %}
+                  <span class="badge bg-info text-dark">upcoming</span>
+                {% endif %}
+              </td>
               <td>${{ "%.2f"|format(r.amount) }}</td>
               <td class="text-muted small">{{ r.note or '' }}</td>
               <td class="text-end">
