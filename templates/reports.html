@@ -44,6 +44,16 @@
         </tr>
         {% endfor %}
       </tbody>
+      <tfoot>
+        <tr class="table-light fw-semibold">
+          <td>Total</td>
+          <td class="text-end">${{ "%.2f"|format(year_expected) }}</td>
+          <td class="text-end">${{ "%.2f"|format(year_collected) }}</td>
+          <td class="text-end">${{ "%.2f"|format(year_expected - year_collected) }}</td>
+          <td class="text-end">${{ "%.2f"|format(year_expenses) }}</td>
+          <td class="text-end {{ 'text-danger' if monthly_net_total < 0 }}">${{ "%.2f"|format(monthly_net_total) }}</td>
+        </tr>
+      </tfoot>
     </table>
   </div>
 </div>
