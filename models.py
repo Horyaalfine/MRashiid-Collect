@@ -242,6 +242,39 @@ class Deposit(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class Creditor(db.Model):
+    """A person or supplier the collection owes money to — e.g. someone who paid
+    for something on the group's behalf, or supplied goods/services on credit.
+    Kept as its own simple list, separate from Contributors and from Depositors."""
+    __tablename__ = "creditors"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    active = db.Column(db.Boolean, default=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    credits = db.relationship(
+        "Credit", backref="creditor", cascade="all, delete-orphan", lazy="dynamic"
+    )
+
+
+class Credit(db.Model):
+    """An amount owed to a creditor — e.g. money they paid out or goods/services
+    supplied on credit — to be paid back later at the same amount (no interest).
+    Tracked separately from the Dashboard/reports' collected-expenses-net figures,
+    since it's a liability (money the collection owes), not an expense until paid."""
+    __tablename__ = "credits"
+
+    id = db.Column(db.Integer, primary_key=True)
+    creditor_id = db.Column(db.Integer, db.ForeignKey("creditors.id"), nullable=False)
+    amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    credit_date = db.Column(db.Date, nullable=False, default=date.today)
+    note = db.Column(db.String(255))
+    paid = db.Column(db.Boolean, default=False, nullable=False)
+    paid_date = db.Column(db.Date)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 class FixedAsset(db.Model):
     """Capital assets owned by the group, e.g. the Bajaj itself."""
     __tablename__ = "fixed_assets"

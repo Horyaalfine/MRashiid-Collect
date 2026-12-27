@@ -19,6 +19,7 @@ from calendar import monthrange
 from models import (
     db, Contributor, Payment, Expense, MONTH_NAMES, VehicleIncome, VehicleExpense,
     FixedAsset, User, ROLES, ROLE_LABELS, ContributionRate, Deposit, Depositor,
+    Credit, Creditor,
 )
 
 app = Flask(__name__)
@@ -830,6 +831,170 @@ def delete_deposit(deposit_id):
     db.session.commit()
     flash("Deposit entry deleted.", "success")
     return redirect(url_for("deposits"))
+
+
+@app.route("/creditors", methods=["GET"])
+@login_required
+def creditors_page():
+    today = date.today()
+    status = request.args.get("status", "all")  # all | outstanding | paid
+    q = Credit.query
+    if status == "outstanding":
+        q = q.filter_by(paid=False)
+    elif status == "paid":
+        q = q.filter_by(paid=True)
+    items = q.order_by(Credit.credit_date.desc(), Credit.id.desc()).all()
+
+    total_owed = sum(float(c.amount) for c in Credit.query.all())
+    total_outstanding = sum(float(c.amount) for c in Credit.query.filter_by(paid=False).all())
+    total_paid = total_owed - total_outstanding
+
+    creditors = Creditor.query.order_by(Creditor.name).all()
+    active_creditors = [p for p in creditors if p.active]
+
+    return render_template(
+        "creditors.html", items=items, status=status, today=today,
+        total_owed=total_owed, total_outstanding=total_outstanding,
+        total_paid=total_paid, creditors=creditors, active_creditors=active_creditors,
+    )
+
+
+@app.route("/credits/export.xlsx")
+@login_required
+def export_credits_xlsx():
+    status = request.args.get("status", "all")
+    q = Credit.query
+    if status == "outstanding":
+        q = q.filter_by(paid=False)
+    elif status == "paid":
+        q = q.filter_by(paid=True)
+    items = q.order_by(Credit.credit_date.desc(), Credit.id.desc()).all()
+    rows = [
+        [c.credit_date.isoformat(), c.creditor.name, float(c.amount), c.note or "",
+         "Paid" if c.paid else "Outstanding",
+         c.paid_date.isoformat() if c.paid_date else ""]
+        for c in items
+    ]
+    rows.append(["", "Total", sum(float(c.amount) for c in items), "", "", ""])
+    return build_xlsx(
+        [("Credits", ["Date", "Creditor", "Amount", "Note", "Status", "Paid on"], rows)],
+        f"credits_{status}.xlsx",
+    )
+
+
+@app.route("/creditors/add", methods=["POST"])
+@editor_required
+def add_creditor():
+    name = request.form.get("name", "").strip()
+    if not name:
+        flash("Creditor name is required.", "danger")
+        return redirect(url_for("creditors_page"))
+    db.session.add(Creditor(name=name))
+    db.session.commit()
+    flash(f"Added creditor: {name}.", "success")
+    return redirect(url_for("creditors_page"))
+
+
+@app.route("/creditors/<int:creditor_id>/edit", methods=["POST"])
+@editor_required
+def edit_creditor(creditor_id):
+    p = Creditor.query.get_or_404(creditor_id)
+    name = request.form.get("name", "").strip()
+    if not name:
+        flash("Creditor name is required.", "danger")
+        return redirect(url_for("creditors_page"))
+    p.name = name
+    p.active = request.form.get("active") == "on"
+    db.session.commit()
+    flash(f"Updated creditor: {p.name}.", "success")
+    return redirect(url_for("creditors_page"))
+
+
+@app.route("/creditors/<int:creditor_id>/delete", methods=["POST"])
+@editor_required
+def delete_creditor(creditor_id):
+    p = Creditor.query.get_or_404(creditor_id)
+    if p.credits.count():
+        flash(f"Can't delete {p.name} — they have credit entries on record. "
+              "Mark them inactive instead.", "danger")
+        return redirect(url_for("creditors_page"))
+    db.session.delete(p)
+    db.session.commit()
+    flash(f"Deleted creditor: {p.name}.", "success")
+    return redirect(url_for("creditors_page"))
+
+
+@app.route("/credits/add", methods=["POST"])
+@editor_required
+def add_credit():
+    creditor_id = request.form.get("creditor_id", type=int)
+    creditor = Creditor.query.get(creditor_id) if creditor_id else None
+    if not creditor:
+        flash("Please select a creditor.", "danger")
+        return redirect(url_for("creditors_page"))
+    try:
+        d = datetime.strptime(request.form.get("credit_date"), "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        d = date.today()
+    amount = request.form.get("amount", "0").strip() or "0"
+    if float(amount) <= 0:
+        flash("Amount must be greater than zero.", "danger")
+        return redirect(url_for("creditors_page"))
+    note = request.form.get("note", "").strip()
+    cr = Credit(creditor_id=creditor.id, amount=float(amount), credit_date=d, note=note)
+    db.session.add(cr)
+    db.session.commit()
+    flash(f"Recorded ${float(amount):.2f} owed to {creditor.name}.", "success")
+    return redirect(url_for("creditors_page"))
+
+
+@app.route("/credits/<int:credit_id>/edit", methods=["POST"])
+@editor_required
+def edit_credit(credit_id):
+    cr = Credit.query.get_or_404(credit_id)
+    creditor_id = request.form.get("creditor_id", type=int)
+    if creditor_id:
+        cr.creditor_id = creditor_id
+    cr.credit_date = _parse_date(request.form.get("credit_date"), default=cr.credit_date)
+    amount = request.form.get("amount", "").strip()
+    if amount:
+        cr.amount = float(amount)
+    cr.note = request.form.get("note", "").strip()
+    db.session.commit()
+    flash("Credit entry updated.", "success")
+    return redirect(url_for("creditors_page"))
+
+
+@app.route("/credits/<int:credit_id>/pay", methods=["POST"])
+@editor_required
+def pay_credit(credit_id):
+    cr = Credit.query.get_or_404(credit_id)
+    cr.paid = True
+    cr.paid_date = _parse_date(request.form.get("paid_date"), default=date.today())
+    db.session.commit()
+    flash(f"Marked ${float(cr.amount):.2f} owed to {cr.creditor.name} as paid.", "success")
+    return redirect(url_for("creditors_page"))
+
+
+@app.route("/credits/<int:credit_id>/unpay", methods=["POST"])
+@editor_required
+def unpay_credit(credit_id):
+    cr = Credit.query.get_or_404(credit_id)
+    cr.paid = False
+    cr.paid_date = None
+    db.session.commit()
+    flash("Credit entry marked as outstanding again.", "success")
+    return redirect(url_for("creditors_page"))
+
+
+@app.route("/credits/<int:credit_id>/delete", methods=["POST"])
+@editor_required
+def delete_credit(credit_id):
+    cr = Credit.query.get_or_404(credit_id)
+    db.session.delete(cr)
+    db.session.commit()
+    flash("Credit entry deleted.", "success")
+    return redirect(url_for("creditors_page"))
 
 
 def compute_reports(year, month):
