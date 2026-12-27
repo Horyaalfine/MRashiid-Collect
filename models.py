@@ -70,6 +70,9 @@ class Contributor(db.Model):
     rates = db.relationship(
         "ContributionRate", backref="contributor", cascade="all, delete-orphan", lazy="dynamic"
     )
+    deposits = db.relationship(
+        "Deposit", backref="contributor", cascade="all, delete-orphan", lazy="dynamic"
+    )
 
     def payment_for(self, year, month):
         return self.payments.filter_by(year=year, month=month).first()
@@ -205,6 +208,24 @@ class VehicleExpense(db.Model):
     description = db.Column(db.String(255), nullable=False)
     category = db.Column(db.String(100), default="Fuel")
     amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class Deposit(db.Model):
+    """A short-term, interest-free deposit (loan) a contributor gives to the
+    collection — e.g. to cover a temporary cash shortfall — to be repaid later
+    at the same amount. Tracked separately from monthly contributions, and
+    kept out of the Dashboard/reports' collected-expenses-net figures, since
+    it's a liability (money owed back) rather than income."""
+    __tablename__ = "deposits"
+
+    id = db.Column(db.Integer, primary_key=True)
+    contributor_id = db.Column(db.Integer, db.ForeignKey("contributors.id"), nullable=False)
+    amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    deposit_date = db.Column(db.Date, nullable=False, default=date.today)
+    note = db.Column(db.String(255))
+    repaid = db.Column(db.Boolean, default=False, nullable=False)
+    repaid_date = db.Column(db.Date)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 

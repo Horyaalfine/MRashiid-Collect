@@ -18,7 +18,7 @@ from calendar import monthrange
 
 from models import (
     db, Contributor, Payment, Expense, MONTH_NAMES, VehicleIncome, VehicleExpense,
-    FixedAsset, User, ROLES, ROLE_LABELS, ContributionRate,
+    FixedAsset, User, ROLES, ROLE_LABELS, ContributionRate, Deposit,
 )
 
 app = Flask(__name__)
@@ -666,6 +666,127 @@ def delete_expense(expense_id):
     db.session.commit()
     flash("Expense deleted.", "success")
     return redirect(url_for("expenses"))
+
+
+@app.route("/deposits", methods=["GET"])
+@login_required
+def deposits():
+    today = date.today()
+    status = request.args.get("status", "all")  # all | outstanding | repaid
+    q = Deposit.query
+    if status == "outstanding":
+        q = q.filter_by(repaid=False)
+    elif status == "repaid":
+        q = q.filter_by(repaid=True)
+    items = q.order_by(Deposit.deposit_date.desc(), Deposit.id.desc()).all()
+
+    total_deposited = sum(float(d.amount) for d in Deposit.query.all())
+    total_outstanding = sum(float(d.amount) for d in Deposit.query.filter_by(repaid=False).all())
+    total_repaid = total_deposited - total_outstanding
+
+    contributors = Contributor.query.order_by(Contributor.name).all()
+
+    return render_template(
+        "deposits.html", items=items, status=status, today=today,
+        total_deposited=total_deposited, total_outstanding=total_outstanding,
+        total_repaid=total_repaid, contributors=contributors,
+    )
+
+
+@app.route("/deposits/export.xlsx")
+@login_required
+def export_deposits_xlsx():
+    status = request.args.get("status", "all")
+    q = Deposit.query
+    if status == "outstanding":
+        q = q.filter_by(repaid=False)
+    elif status == "repaid":
+        q = q.filter_by(repaid=True)
+    items = q.order_by(Deposit.deposit_date.desc(), Deposit.id.desc()).all()
+    rows = [
+        [d.deposit_date.isoformat(), d.contributor.name, float(d.amount), d.note or "",
+         "Repaid" if d.repaid else "Outstanding",
+         d.repaid_date.isoformat() if d.repaid_date else ""]
+        for d in items
+    ]
+    rows.append(["", "Total", sum(float(d.amount) for d in items), "", "", ""])
+    return build_xlsx(
+        [("Deposits", ["Date", "Contributor", "Amount", "Note", "Status", "Repaid on"], rows)],
+        f"deposits_{status}.xlsx",
+    )
+
+
+@app.route("/deposits/add", methods=["POST"])
+@editor_required
+def add_deposit():
+    contributor_id = request.form.get("contributor_id", type=int)
+    contributor = Contributor.query.get(contributor_id) if contributor_id else None
+    if not contributor:
+        flash("Please select a contributor.", "danger")
+        return redirect(url_for("deposits"))
+    try:
+        d = datetime.strptime(request.form.get("deposit_date"), "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        d = date.today()
+    amount = request.form.get("amount", "0").strip() or "0"
+    if float(amount) <= 0:
+        flash("Deposit amount must be greater than zero.", "danger")
+        return redirect(url_for("deposits"))
+    note = request.form.get("note", "").strip()
+    dep = Deposit(contributor_id=contributor.id, amount=float(amount), deposit_date=d, note=note)
+    db.session.add(dep)
+    db.session.commit()
+    flash(f"Deposit of ${float(amount):.2f} from {contributor.name} recorded.", "success")
+    return redirect(url_for("deposits"))
+
+
+@app.route("/deposits/<int:deposit_id>/edit", methods=["POST"])
+@editor_required
+def edit_deposit(deposit_id):
+    dep = Deposit.query.get_or_404(deposit_id)
+    contributor_id = request.form.get("contributor_id", type=int)
+    if contributor_id:
+        dep.contributor_id = contributor_id
+    dep.deposit_date = _parse_date(request.form.get("deposit_date"), default=dep.deposit_date)
+    amount = request.form.get("amount", "").strip()
+    if amount:
+        dep.amount = float(amount)
+    dep.note = request.form.get("note", "").strip()
+    db.session.commit()
+    flash("Deposit updated.", "success")
+    return redirect(url_for("deposits"))
+
+
+@app.route("/deposits/<int:deposit_id>/repay", methods=["POST"])
+@editor_required
+def repay_deposit(deposit_id):
+    dep = Deposit.query.get_or_404(deposit_id)
+    dep.repaid = True
+    dep.repaid_date = _parse_date(request.form.get("repaid_date"), default=date.today())
+    db.session.commit()
+    flash(f"Marked ${float(dep.amount):.2f} to {dep.contributor.name} as repaid.", "success")
+    return redirect(url_for("deposits"))
+
+
+@app.route("/deposits/<int:deposit_id>/unrepay", methods=["POST"])
+@editor_required
+def unrepay_deposit(deposit_id):
+    dep = Deposit.query.get_or_404(deposit_id)
+    dep.repaid = False
+    dep.repaid_date = None
+    db.session.commit()
+    flash("Deposit marked as outstanding again.", "success")
+    return redirect(url_for("deposits"))
+
+
+@app.route("/deposits/<int:deposit_id>/delete", methods=["POST"])
+@editor_required
+def delete_deposit(deposit_id):
+    dep = Deposit.query.get_or_404(deposit_id)
+    db.session.delete(dep)
+    db.session.commit()
+    flash("Deposit entry deleted.", "success")
+    return redirect(url_for("deposits"))
 
 
 def compute_reports(year, month):
