@@ -129,8 +129,8 @@
       {% if recent_expenses %}
       <tfoot>
         <tr class="fw-bold table-light">
-          <td colspan="2">Total (shown above)</td>
-          <td class="text-end">${{ "%.2f"|format(recent_expenses|sum(attribute="amount")) }}</td>
+          <td colspan="2">Total ({{ year }})</td>
+          <td class="text-end">${{ "%.2f"|format(year_expenses) }}</td>
         </tr>
       </tfoot>
       {% endif %}
