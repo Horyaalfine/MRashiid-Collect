@@ -1453,6 +1453,9 @@ with app.app_context():
     fix_legacy_joined_dates()
     backfill_rate_history()
     seed_admin_if_empty()
+    for a in FixedAsset.query.all():
+        print(f"DIAG4 asset id={a.id} name={a.name!r} category={a.category!r} "
+              f"cost={a.cost} purchase_date={a.purchase_date}", flush=True)
 
 
 if __name__ == "__main__":
