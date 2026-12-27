@@ -893,7 +893,7 @@ def add_creditor():
     if not name:
         flash("Borrower name is required.", "danger")
         return redirect(url_for("creditors_page"))
-    db.session.add(Creditor(name=name))
+    db.session.add(Creditor(name=name, is_bajaj=request.form.get("is_bajaj") == "on"))
     db.session.commit()
     flash(f"Added borrower: {name}.", "success")
     return redirect(url_for("creditors_page"))
@@ -909,6 +909,7 @@ def edit_creditor(creditor_id):
         return redirect(url_for("creditors_page"))
     p.name = name
     p.active = request.form.get("active") == "on"
+    p.is_bajaj = request.form.get("is_bajaj") == "on"
     db.session.commit()
     flash(f"Updated borrower: {p.name}.", "success")
     return redirect(url_for("creditors_page"))
@@ -973,20 +974,21 @@ def edit_credit(credit_id):
 @editor_required
 def add_credit_payment(credit_id):
     cr = Credit.query.get_or_404(credit_id)
+    next_url = request.form.get("next") or url_for("creditors_page")
     amount = request.form.get("amount", "0").strip() or "0"
     amount = float(amount)
     if amount <= 0:
         flash("Repayment amount must be greater than zero.", "danger")
-        return redirect(url_for("creditors_page"))
+        return redirect(next_url)
     if amount > cr.outstanding_amount + 0.01:
         flash(f"That's more than the ${cr.outstanding_amount:.2f} still outstanding on this loan.", "danger")
-        return redirect(url_for("creditors_page"))
+        return redirect(next_url)
     d = _parse_date(request.form.get("paid_date"), default=date.today())
     note = request.form.get("note", "").strip()
     db.session.add(CreditPayment(credit_id=cr.id, amount=amount, paid_date=d, note=note))
     db.session.commit()
     flash(f"Recorded ${amount:.2f} repaid by {cr.creditor.name}.", "success")
-    return redirect(url_for("creditors_page"))
+    return redirect(next_url)
 
 
 @app.route("/credits/payments/<int:payment_id>/delete", methods=["POST"])
@@ -1516,6 +1518,97 @@ def _vehicle_years():
     return sorted({int(y) for y in years}, reverse=True)
 
 
+def _bajaj_cash_txns():
+    """The Bajaj business's own cash movements — separate from the collection's
+    main Cash Account (_all_cash_txns). Covers the tuk-tuk's day-to-day income
+    and running expenses, plus the one place the two sides of the books overlap:
+    a loan from the collection to the Bajaj business (a Credit whose creditor is
+    flagged is_bajaj) is cash IN here — money landing in the Bajaj till — and the
+    Bajaj business repaying it (a CreditPayment on that same loan) is cash OUT
+    here, the mirror of how those same two events show up on the main Loan
+    Account (cash out when given, cash in when repaid back to the collection)."""
+    txns = []
+    for i in VehicleIncome.query.all():
+        txns.append({
+            "date": i.date, "kind": "in",
+            "description": i.description or "Daily income", "amount": float(i.amount),
+        })
+    for e in VehicleExpense.query.all():
+        txns.append({
+            "date": e.date, "kind": "out",
+            "description": f"{e.description} ({e.category})" if e.category else e.description,
+            "amount": float(e.amount),
+        })
+    for ln in Credit.query.join(Creditor).filter(Creditor.is_bajaj.is_(True)).all():
+        txns.append({
+            "date": ln.credit_date, "kind": "in",
+            "description": f"Loan received from the collection ({ln.creditor.name})",
+            "amount": float(ln.amount),
+        })
+    for cp in CreditPayment.query.join(Credit).join(Creditor).filter(Creditor.is_bajaj.is_(True)).all():
+        txns.append({
+            "date": cp.paid_date, "kind": "out",
+            "description": f"Loan repayment to the collection ({cp.credit.creditor.name})",
+            "amount": float(cp.amount),
+        })
+    txns.sort(key=lambda t: (t["date"], 0 if t["kind"] == "in" else 1))
+    return txns
+
+
+def compute_bajaj_cash_account(year):
+    """A running cash-book ledger for the Bajaj business in `year` — same shape
+    and logic as the collection's compute_cash_account, built from
+    _bajaj_cash_txns() instead of _all_cash_txns()."""
+    txns = _bajaj_cash_txns()
+
+    opening_balance = 0.0
+    running = 0.0
+    rows = []
+    for t in txns:
+        money_in = t["amount"] if t["kind"] == "in" else 0.0
+        money_out = t["amount"] if t["kind"] == "out" else 0.0
+        if t["date"].year < year:
+            opening_balance += money_in - money_out
+            continue
+        if t["date"].year > year:
+            continue
+        running = (running if rows else opening_balance) + money_in - money_out
+        rows.append({
+            "date": t["date"], "description": t["description"],
+            "in": money_in, "out": money_out, "balance": running,
+        })
+
+    total_in = sum(r["in"] for r in rows)
+    total_out = sum(r["out"] for r in rows)
+    closing_balance = rows[-1]["balance"] if rows else opening_balance
+    return {
+        "rows": rows, "opening_balance": opening_balance, "closing_balance": closing_balance,
+        "total_in": total_in, "total_out": total_out,
+    }
+
+
+def bajaj_cash_balance():
+    """The Bajaj till's current cash-in-hand — the same figure its Cash Account
+    page shows as the closing balance for the current year."""
+    return compute_bajaj_cash_account(date.today().year)["closing_balance"]
+
+
+def _bajaj_cash_account_years():
+    years = set()
+    for model in (VehicleIncome, VehicleExpense):
+        years |= {r[0] for r in db.session.query(extract("year", model.date)).distinct() if r[0] is not None}
+    years |= {
+        r[0] for r in db.session.query(extract("year", Credit.credit_date))
+        .join(Creditor).filter(Creditor.is_bajaj.is_(True)).distinct() if r[0] is not None
+    }
+    years |= {
+        r[0] for r in db.session.query(extract("year", CreditPayment.paid_date))
+        .join(Credit).join(Creditor).filter(Creditor.is_bajaj.is_(True)).distinct() if r[0] is not None
+    }
+    years.add(date.today().year)
+    return sorted(int(y) for y in years)
+
+
 @app.route("/bajaj")
 @login_required
 def bajaj_dashboard():
@@ -1535,6 +1628,13 @@ def bajaj_dashboard():
     recent_expenses = VehicleExpense.query.order_by(VehicleExpense.date.desc(), VehicleExpense.id.desc()).limit(8).all()
     assets = FixedAsset.query.order_by(FixedAsset.purchase_date.desc()).all()
 
+    # Outstanding loans from the collection to the Bajaj business (if any borrower
+    # is flagged is_bajaj) — offered on the Withdraw cash form as "repay a loan".
+    bajaj_loans_outstanding = [
+        c for c in Credit.query.join(Creditor).filter(Creditor.is_bajaj.is_(True)).all()
+        if c.outstanding_amount > 0.01
+    ]
+
     return render_template(
         "bajaj_dashboard.html", today=today,
         day_income=day_income, day_expense=day_expense, day_net=day_income - day_expense,
@@ -1543,6 +1643,7 @@ def bajaj_dashboard():
         lifetime_net=float(all_time_income) - float(all_time_expense),
         total_assets=float(total_assets),
         recent_income=recent_income, recent_expenses=recent_expenses, assets=assets,
+        cash_balance=bajaj_cash_balance(), bajaj_loans_outstanding=bajaj_loans_outstanding,
     )
 
 
@@ -1685,6 +1786,73 @@ def delete_fixed_asset(asset_id):
     db.session.commit()
     flash(f"Deleted asset: {a.name}.", "success")
     return redirect(url_for("bajaj_dashboard"))
+
+
+@app.route("/bajaj/cash-account")
+@login_required
+def bajaj_cash_account():
+    year = request.args.get("year", date.today().year, type=int)
+    ctx = compute_bajaj_cash_account(year)
+    bajaj_loans_outstanding = [
+        c for c in Credit.query.join(Creditor).filter(Creditor.is_bajaj.is_(True)).all()
+        if c.outstanding_amount > 0.01
+    ]
+    return render_template(
+        "bajaj_cash_account.html", year=year, years=_bajaj_cash_account_years(),
+        bajaj_loans_outstanding=bajaj_loans_outstanding, today=date.today(), **ctx
+    )
+
+
+@app.route("/bajaj/cash-account/export.xlsx")
+@login_required
+def export_bajaj_cash_account_xlsx():
+    year = request.args.get("year", date.today().year, type=int)
+    ctx = compute_bajaj_cash_account(year)
+    rows = [["", "Opening balance", "", "", ctx["opening_balance"]]]
+    for r in ctx["rows"]:
+        rows.append([r["date"].isoformat(), r["description"], r["in"] or "", r["out"] or "", r["balance"]])
+    rows.append(["", "Total", ctx["total_in"], ctx["total_out"], ctx["closing_balance"]])
+    return build_xlsx(
+        [(f"Bajaj cash account {year}", ["Date", "Description", "Money in", "Money out", "Balance"], rows)],
+        f"bajaj_cash_account_{year}.xlsx",
+    )
+
+
+@app.route("/bajaj/withdraw", methods=["POST"])
+@editor_required
+def bajaj_withdraw_cash():
+    """Take cash out of the Bajaj till. Either a general withdrawal/expense
+    (recorded as a VehicleExpense) or repaying a loan the Bajaj business owes
+    back to the collection (recorded as a CreditPayment on that loan) — either
+    way it shows up as money out on the Bajaj Cash Account."""
+    next_url = request.form.get("next") or url_for("bajaj_cash_account")
+    purpose = request.form.get("purpose", "general")
+    amount = request.form.get("amount", "0").strip() or "0"
+    amount = float(amount)
+    if amount <= 0:
+        flash("Withdrawal amount must be greater than zero.", "danger")
+        return redirect(next_url)
+    d = _parse_date(request.form.get("date"), default=date.today())
+    note = request.form.get("note", "").strip()
+
+    if purpose == "repay_loan":
+        credit_id = request.form.get("credit_id", type=int)
+        cr = Credit.query.get(credit_id) if credit_id else None
+        if not cr or not cr.creditor.is_bajaj:
+            flash("Please choose which loan this withdrawal is repaying.", "danger")
+            return redirect(next_url)
+        if amount > cr.outstanding_amount + 0.01:
+            flash(f"That's more than the ${cr.outstanding_amount:.2f} still outstanding on this loan.", "danger")
+            return redirect(next_url)
+        db.session.add(CreditPayment(credit_id=cr.id, amount=amount, paid_date=d, note=note))
+        db.session.commit()
+        flash(f"Withdrew ${amount:.2f} to repay {cr.creditor.name}.", "success")
+    else:
+        description = note or "Cash withdrawal"
+        db.session.add(VehicleExpense(date=d, description=description, category="Cash withdrawal", amount=amount))
+        db.session.commit()
+        flash(f"Withdrew ${amount:.2f} from the Bajaj till.", "success")
+    return redirect(next_url)
 
 
 def compute_bajaj_reports(period, year, month, day):
@@ -1877,9 +2045,27 @@ def _one_time_add_depositor_column():
     db.session.commit()
 
 
+def _one_time_add_creditor_is_bajaj_column():
+    """One-off, non-destructive: adds the new is_bajaj flag column to the existing
+    creditors table (used to link the Bajaj business's borrower record to its own
+    Bajaj Cash Account). On a fresh database, creditors is already created with
+    this column by create_all(), so this is a no-op there."""
+    from sqlalchemy import inspect as sa_inspect
+    inspector = sa_inspect(db.engine)
+    if "creditors" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("creditors")]
+    if "is_bajaj" not in columns:
+        db.session.execute(db.text(
+            "ALTER TABLE creditors ADD COLUMN is_bajaj BOOLEAN NOT NULL DEFAULT FALSE"
+        ))
+        db.session.commit()
+
+
 with app.app_context():
     db.create_all()
     _one_time_add_depositor_column()
+    _one_time_add_creditor_is_bajaj_column()
     seed_if_empty()
     fix_legacy_joined_dates()
     backfill_rate_history()

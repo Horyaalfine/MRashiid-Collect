@@ -55,11 +55,17 @@
   <div class="collapse" id="manage-creditors">
     <div class="card-body">
       <form method="post" action="{{ url_for('add_creditor') }}" class="row g-2 align-items-end mb-3">
-        <div class="col-12 col-md-8">
+        <div class="col-12 col-md-6">
           <label class="form-label small mb-0">New borrower name</label>
           <input type="text" name="name" class="form-control" required>
         </div>
-        <div class="col-12 col-md-4">
+        <div class="col-12 col-md-3">
+          <div class="form-check">
+            <input type="checkbox" name="is_bajaj" class="form-check-input" id="is-bajaj-new">
+            <label class="form-check-label small" for="is-bajaj-new">This is the Bajaj business</label>
+          </div>
+        </div>
+        <div class="col-12 col-md-3">
           <button class="btn btn-primary w-100" type="submit"><i class="bi bi-plus-lg"></i> Add borrower</button>
         </div>
       </form>
@@ -69,7 +75,7 @@
         <tbody>
           {% for p in creditors %}
           <tr>
-            <td>{{ p.name }}{% if not p.active %} <span class="badge bg-secondary">Inactive</span>{% endif %}</td>
+            <td>{{ p.name }}{% if not p.active %} <span class="badge bg-secondary">Inactive</span>{% endif %}{% if p.is_bajaj %} <span class="badge bg-info text-dark">Bajaj business</span>{% endif %}</td>
             <td class="text-center">{{ p.credits.count() }} loan(s)</td>
             <td class="text-end">
               <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#edit-credr-{{ p.id }}"><i class="bi bi-pencil"></i></button>
@@ -81,7 +87,7 @@
           <tr class="collapse" id="edit-credr-{{ p.id }}">
             <td colspan="3">
               <form method="post" action="{{ url_for('edit_creditor', creditor_id=p.id) }}" class="row g-2 align-items-end">
-                <div class="col-12 col-md-6">
+                <div class="col-12 col-md-5">
                   <input type="text" name="name" class="form-control form-control-sm" value="{{ p.name }}" required>
                 </div>
                 <div class="col-auto">
@@ -91,7 +97,13 @@
                   </div>
                 </div>
                 <div class="col-auto">
-                  <button class="btn btn-sm btn-primary" type="submit">Save (rename)</button>
+                  <div class="form-check">
+                    <input type="checkbox" name="is_bajaj" class="form-check-input" id="is-bajaj-{{ p.id }}" {{ 'checked' if p.is_bajaj }}>
+                    <label class="form-check-label small" for="is-bajaj-{{ p.id }}">Bajaj business</label>
+                  </div>
+                </div>
+                <div class="col-auto">
+                  <button class="btn btn-sm btn-primary" type="submit">Save</button>
                 </div>
               </form>
             </td>

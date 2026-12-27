@@ -291,6 +291,10 @@ class Creditor(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(120), nullable=False)
     active = db.Column(db.Boolean, default=True, nullable=False)
+    # Flags this borrower as *the* Bajaj tuk-tuk business, so its loans/repayments
+    # also show up on the Bajaj side's own Cash Account (see _bajaj_cash_txns in
+    # app.py) — the one place the two sides of the collection's books overlap.
+    is_bajaj = db.Column(db.Boolean, default=False, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     credits = db.relationship(
