@@ -315,17 +315,15 @@ def dashboard():
     year_expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
         .filter(extract("year", Expense.date) == year).scalar() or 0
 
-    # Cash position as of the END of the selected year (cumulative through that
-    # year, not just that year's own in/out) — so it reflects the year picked,
-    # the same way the year-scoped cards above it do, while still being the
-    # actual running cash balance rather than an isolated yearly net.
-    cum_collected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
-        .filter(Payment.paid.is_(True), Payment.year <= year).scalar() or 0
-    cum_expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
-        .filter(extract("year", Expense.date) <= year).scalar() or 0
-    cum_assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)) \
-        .filter(extract("year", FixedAsset.purchase_date) <= year).scalar() or 0
-    balance = float(cum_collected) - float(cum_expenses) - float(cum_assets)
+    # Net for the selected year only (matches the "{{year}} collected" /
+    # "{{year}} expenses" cards right above it exactly — no hidden carry-over
+    # from earlier years, which would make the numbers on this page not add
+    # up to each other). The running, cumulative cash position across years
+    # lives on the dedicated Balance report instead, where it's broken out
+    # year by year and explained.
+    year_assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)) \
+        .filter(extract("year", FixedAsset.purchase_date) == year).scalar() or 0
+    balance = float(year_collected) - float(year_expenses) - float(year_assets)
 
     recent_expenses = Expense.query.order_by(Expense.date.desc(), Expense.id.desc()).limit(5).all()
 
@@ -1374,24 +1372,6 @@ with app.app_context():
     fix_legacy_joined_dates()
     backfill_rate_history()
     seed_admin_if_empty()
-
-    # TEMPORARY diagnostic — explain the $3000 - $1996 != $404 dashboard gap
-    _y2026_collected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
-        .filter(Payment.paid.is_(True), Payment.year == 2026).scalar() or 0
-    _y2026_expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
-        .filter(extract("year", Expense.date) == 2026).scalar() or 0
-    _y2026_assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)) \
-        .filter(extract("year", FixedAsset.purchase_date) == 2026).scalar() or 0
-    _pre2026_collected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
-        .filter(Payment.paid.is_(True), Payment.year < 2026).scalar() or 0
-    _pre2026_expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
-        .filter(extract("year", Expense.date) < 2026).scalar() or 0
-    _pre2026_assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)) \
-        .filter(extract("year", FixedAsset.purchase_date) < 2026).scalar() or 0
-    _assets_list = [(a.name, a.cost, a.purchase_date.isoformat()) for a in FixedAsset.query.all()]
-    print(f"==> DIAG2: 2026 collected={_y2026_collected} expenses={_y2026_expenses} assets={_y2026_assets}", flush=True)
-    print(f"==> DIAG2: pre-2026 collected={_pre2026_collected} expenses={_pre2026_expenses} assets={_pre2026_assets}", flush=True)
-    print(f"==> DIAG2: all fixed assets = {_assets_list}", flush=True)
 
 
 if __name__ == "__main__":
