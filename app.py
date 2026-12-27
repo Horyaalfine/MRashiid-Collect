@@ -1866,14 +1866,6 @@ def _one_time_add_depositor_column():
     db.session.commit()
 
 
-def _diag6_list_bajaj_loan():
-    for cr in Credit.query.all():
-        print(f"DIAG6 credit id={cr.id} creditor={cr.creditor.name!r} amount={cr.amount} "
-              f"credit_date={cr.credit_date} note={cr.note!r}", flush=True)
-        for p in cr.payments:
-            print(f"DIAG6   payment id={p.id} amount={p.amount} paid_date={p.paid_date} note={p.note!r}", flush=True)
-
-
 with app.app_context():
     db.create_all()
     _one_time_add_depositor_column()
@@ -1881,7 +1873,6 @@ with app.app_context():
     fix_legacy_joined_dates()
     backfill_rate_history()
     seed_admin_if_empty()
-    _diag6_list_bajaj_loan()
 
 
 if __name__ == "__main__":
