@@ -126,6 +126,14 @@
         <tr><td colspan="3" class="text-center text-muted py-3">No expenses recorded yet.</td></tr>
       {% endfor %}
       </tbody>
+      {% if recent_expenses %}
+      <tfoot>
+        <tr class="fw-bold table-light">
+          <td colspan="2">Total (shown above)</td>
+          <td class="text-end">${{ "%.2f"|format(recent_expenses|sum(attribute="amount")) }}</td>
+        </tr>
+      </tfoot>
+      {% endif %}
     </table>
   </div>
 </div>
