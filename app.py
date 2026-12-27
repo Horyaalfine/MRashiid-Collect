@@ -274,7 +274,10 @@ def build_xlsx(sheets, filename):
 @login_required
 def dashboard():
     today = date.today()
-    year, month = today.year, today.month
+    year = request.args.get("year", today.year, type=int)
+    month = request.args.get("month", today.month, type=int)
+    if month < 1 or month > 12:
+        month = today.month
     ensure_payments_exist(year)
 
     contributors = Contributor.query.filter_by(active=True).order_by(Contributor.name).all()
@@ -309,6 +312,8 @@ def dashboard():
     return render_template(
         "dashboard.html",
         rows=rows, year=year, month=month, month_name=MONTH_NAMES[month - 1],
+        years=available_years(), month_names=MONTH_NAMES,
+        today_year=today.year, today_month=today.month,
         expected_total=expected_total, collected_total=collected_total,
         year_expected=float(year_expected), year_collected=float(year_collected),
         year_expenses=float(year_expenses), balance=balance,

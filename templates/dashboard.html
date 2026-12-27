@@ -1,7 +1,24 @@
 {% extends "base.html" %}
 {% block title %}Dashboard — Monthly Collection{% endblock %}
 {% block content %}
-<h4 class="mb-3">{{ month_name }} {{ year }} overview</h4>
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h4 class="mb-0">{{ month_name }} {{ year }} overview</h4>
+  <form class="d-flex gap-2" method="get">
+    <select name="month" class="form-select form-select-sm" onchange="this.form.submit()">
+      {% for mn in month_names %}
+      <option value="{{ loop.index }}" {{ 'selected' if loop.index == month }}>{{ mn }}</option>
+      {% endfor %}
+    </select>
+    <select name="year" class="form-select form-select-sm" onchange="this.form.submit()">
+      {% for y in years %}
+      <option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>
+      {% endfor %}
+    </select>
+    {% if year != today_year or month != today_month %}
+    <a href="{{ url_for('dashboard') }}" class="btn btn-sm btn-outline-secondary">This month</a>
+    {% endif %}
+  </form>
+</div>
 
 <div class="row g-2 mb-3">
   <div class="col-6 col-md-3">
