@@ -840,6 +840,11 @@ def delete_deposit(deposit_id):
 @app.route("/creditors", methods=["GET"])
 @login_required
 def creditors_page():
+    """The Loan Account: short-term, interest-free loans the collection gives OUT to
+    someone (a borrower), to be repaid later. Internally this still uses the
+    Creditor/Credit/CreditPayment models and routes from before the rename, but the
+    cash flow is the reverse of a Deposit: giving the loan is cash out, and getting
+    it repaid back is cash in (see compute_cash_account)."""
     today = date.today()
     status = request.args.get("status", "all")  # all | outstanding | partial | paid
     items = Credit.query.order_by(Credit.credit_date.desc(), Credit.id.desc()).all()
@@ -847,16 +852,16 @@ def creditors_page():
         items = [c for c in items if c.status == status]
 
     all_credits = Credit.query.all()
-    total_owed = sum(float(c.amount) for c in all_credits)
+    total_loaned = sum(float(c.amount) for c in all_credits)
     total_paid_amt = sum(c.total_paid for c in all_credits)
-    total_outstanding = total_owed - total_paid_amt
+    total_outstanding = total_loaned - total_paid_amt
 
     creditors = Creditor.query.order_by(Creditor.name).all()
     active_creditors = [p for p in creditors if p.active]
 
     return render_template(
         "creditors.html", items=items, status=status, today=today,
-        total_owed=total_owed, total_outstanding=total_outstanding,
+        total_loaned=total_loaned, total_outstanding=total_outstanding,
         total_paid=total_paid_amt, creditors=creditors, active_creditors=active_creditors,
     )
 
@@ -868,7 +873,7 @@ def export_credits_xlsx():
     items = Credit.query.order_by(Credit.credit_date.desc(), Credit.id.desc()).all()
     if status in ("outstanding", "partial", "paid"):
         items = [c for c in items if c.status == status]
-    status_labels = {"outstanding": "Outstanding", "partial": "Partially paid", "paid": "Paid"}
+    status_labels = {"outstanding": "Outstanding", "partial": "Partially repaid", "paid": "Repaid"}
     rows = [
         [c.credit_date.isoformat(), c.creditor.name, float(c.amount), c.note or "",
          status_labels[c.status], c.total_paid, c.outstanding_amount]
@@ -877,8 +882,8 @@ def export_credits_xlsx():
     rows.append(["", "Total", sum(float(c.amount) for c in items), "", "",
                  sum(c.total_paid for c in items), sum(c.outstanding_amount for c in items)])
     return build_xlsx(
-        [("Credits", ["Date", "Creditor", "Amount", "Note", "Status", "Paid so far", "Outstanding"], rows)],
-        f"credits_{status}.xlsx",
+        [("Loans", ["Date", "Borrower", "Amount", "Note", "Status", "Repaid so far", "Outstanding"], rows)],
+        f"loans_{status}.xlsx",
     )
 
 
@@ -887,11 +892,11 @@ def export_credits_xlsx():
 def add_creditor():
     name = request.form.get("name", "").strip()
     if not name:
-        flash("Creditor name is required.", "danger")
+        flash("Borrower name is required.", "danger")
         return redirect(url_for("creditors_page"))
     db.session.add(Creditor(name=name))
     db.session.commit()
-    flash(f"Added creditor: {name}.", "success")
+    flash(f"Added borrower: {name}.", "success")
     return redirect(url_for("creditors_page"))
 
 
@@ -901,12 +906,12 @@ def edit_creditor(creditor_id):
     p = Creditor.query.get_or_404(creditor_id)
     name = request.form.get("name", "").strip()
     if not name:
-        flash("Creditor name is required.", "danger")
+        flash("Borrower name is required.", "danger")
         return redirect(url_for("creditors_page"))
     p.name = name
     p.active = request.form.get("active") == "on"
     db.session.commit()
-    flash(f"Updated creditor: {p.name}.", "success")
+    flash(f"Updated borrower: {p.name}.", "success")
     return redirect(url_for("creditors_page"))
 
 
@@ -915,12 +920,12 @@ def edit_creditor(creditor_id):
 def delete_creditor(creditor_id):
     p = Creditor.query.get_or_404(creditor_id)
     if p.credits.count():
-        flash(f"Can't delete {p.name} — they have credit entries on record. "
+        flash(f"Can't delete {p.name} — they have loan entries on record. "
               "Mark them inactive instead.", "danger")
         return redirect(url_for("creditors_page"))
     db.session.delete(p)
     db.session.commit()
-    flash(f"Deleted creditor: {p.name}.", "success")
+    flash(f"Deleted borrower: {p.name}.", "success")
     return redirect(url_for("creditors_page"))
 
 
@@ -930,7 +935,7 @@ def add_credit():
     creditor_id = request.form.get("creditor_id", type=int)
     creditor = Creditor.query.get(creditor_id) if creditor_id else None
     if not creditor:
-        flash("Please select a creditor.", "danger")
+        flash("Please select a borrower.", "danger")
         return redirect(url_for("creditors_page"))
     try:
         d = datetime.strptime(request.form.get("credit_date"), "%Y-%m-%d").date()
@@ -944,7 +949,7 @@ def add_credit():
     cr = Credit(creditor_id=creditor.id, amount=float(amount), credit_date=d, note=note)
     db.session.add(cr)
     db.session.commit()
-    flash(f"Recorded ${float(amount):.2f} owed to {creditor.name}.", "success")
+    flash(f"Recorded ${float(amount):.2f} loaned out to {creditor.name}.", "success")
     return redirect(url_for("creditors_page"))
 
 
@@ -961,7 +966,7 @@ def edit_credit(credit_id):
         cr.amount = float(amount)
     cr.note = request.form.get("note", "").strip()
     db.session.commit()
-    flash("Credit entry updated.", "success")
+    flash("Loan entry updated.", "success")
     return redirect(url_for("creditors_page"))
 
 
@@ -972,16 +977,16 @@ def add_credit_payment(credit_id):
     amount = request.form.get("amount", "0").strip() or "0"
     amount = float(amount)
     if amount <= 0:
-        flash("Payment amount must be greater than zero.", "danger")
+        flash("Repayment amount must be greater than zero.", "danger")
         return redirect(url_for("creditors_page"))
     if amount > cr.outstanding_amount + 0.01:
-        flash(f"That's more than the ${cr.outstanding_amount:.2f} still outstanding on this credit.", "danger")
+        flash(f"That's more than the ${cr.outstanding_amount:.2f} still outstanding on this loan.", "danger")
         return redirect(url_for("creditors_page"))
     d = _parse_date(request.form.get("paid_date"), default=date.today())
     note = request.form.get("note", "").strip()
     db.session.add(CreditPayment(credit_id=cr.id, amount=amount, paid_date=d, note=note))
     db.session.commit()
-    flash(f"Recorded ${amount:.2f} paid to {cr.creditor.name}.", "success")
+    flash(f"Recorded ${amount:.2f} repaid by {cr.creditor.name}.", "success")
     return redirect(url_for("creditors_page"))
 
 
@@ -991,7 +996,7 @@ def delete_credit_payment(payment_id):
     p = CreditPayment.query.get_or_404(payment_id)
     db.session.delete(p)
     db.session.commit()
-    flash("Payment instalment removed.", "success")
+    flash("Repayment instalment removed.", "success")
     return redirect(url_for("creditors_page"))
 
 
@@ -1001,7 +1006,7 @@ def delete_credit(credit_id):
     cr = Credit.query.get_or_404(credit_id)
     db.session.delete(cr)
     db.session.commit()
-    flash("Credit entry deleted.", "success")
+    flash("Loan entry deleted.", "success")
     return redirect(url_for("creditors_page"))
 
 
@@ -1333,6 +1338,9 @@ def _cash_account_years():
         y for (y,) in db.session.query(extract("year", DepositRepayment.paid_date)).distinct().all() if y is not None
     )
     years |= set(
+        y for (y,) in db.session.query(extract("year", Credit.credit_date)).distinct().all() if y is not None
+    )
+    years |= set(
         y for (y,) in db.session.query(extract("year", CreditPayment.paid_date)).distinct().all() if y is not None
     )
     years.add(date.today().year)
@@ -1341,20 +1349,26 @@ def _cash_account_years():
 
 def compute_cash_account(year):
     """A running cash-book ledger: every actual money-in (payment received, deposit
-    received) and money-out (expense, fixed-asset purchase, deposit repayment,
-    credit repayment) transaction, by its date, in order, with a running balance —
-    plus the opening balance brought forward into `year`. A fixed asset (e.g. the
-    Bajaj) is bought with the group's cash, so its cost shows here as a cash
-    outflow even though it's also kept as an asset on record in the Bajaj > Fixed
-    Assets section. A Credit's creation is NOT cash in (it just records what's
-    owed — e.g. a supplier who paid on the group's behalf), so only its repayment
-    instalments appear here, as cash out."""
+    received, loan repaid back to us) and money-out (expense, fixed-asset purchase,
+    deposit repayment, loan given out) transaction, by its date, in order, with a
+    running balance — plus the opening balance brought forward into `year`. A
+    fixed asset (e.g. the Bajaj) is bought with the group's cash, so its cost shows
+    here as a cash outflow even though it's also kept as an asset on record in the
+    Bajaj > Fixed Assets section.
+
+    The Loan Account (Creditor/Credit/CreditPayment models internally, kept from
+    before the rename) is the mirror image of a Deposit: a Deposit is cash THE
+    COLLECTION RECEIVES and later pays back, so it's cash in on creation / cash out
+    on repayment. A loan is cash THE COLLECTION GIVES OUT and later gets back, so
+    it's the reverse — cash out when the loan (Credit) is recorded, cash in when
+    the borrower repays it (CreditPayment)."""
     paid_payments = Payment.query.filter(Payment.paid.is_(True), Payment.paid_on.isnot(None)).all()
     expenses = Expense.query.all()
     assets = FixedAsset.query.all()
     deposits = Deposit.query.all()
     deposit_repayments = DepositRepayment.query.all()
-    credit_payments = CreditPayment.query.all()
+    loans = Credit.query.all()
+    loan_repayments = CreditPayment.query.all()
 
     txns = []
     for p in paid_payments:
@@ -1389,12 +1403,18 @@ def compute_cash_account(year):
             "description": f"{r.deposit.depositor.name} — deposit repayment",
             "amount": float(r.amount),
         })
-    for cp in credit_payments:
-        # Settling a credit instalment is real cash leaving the collection.
-        # (The credit itself isn't cash in — it just records what's owed.)
+    for ln in loans:
+        # Giving a loan out is real cash leaving the collection.
         txns.append({
-            "date": cp.paid_date, "kind": "out",
-            "description": f"{cp.credit.creditor.name} — credit repayment",
+            "date": ln.credit_date, "kind": "out",
+            "description": f"{ln.creditor.name} — loan given",
+            "amount": float(ln.amount),
+        })
+    for cp in loan_repayments:
+        # The borrower repaying an instalment is real cash coming back in.
+        txns.append({
+            "date": cp.paid_date, "kind": "in",
+            "description": f"{cp.credit.creditor.name} — loan repayment",
             "amount": float(cp.amount),
         })
     txns.sort(key=lambda t: (t["date"], 0 if t["kind"] == "in" else 1))

@@ -1,28 +1,28 @@
 {% extends "base.html" %}
-{% block title %}Creditor Account — Monthly Collection{% endblock %}
+{% block title %}Loan Account — Monthly Collection{% endblock %}
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2 no-print">
-  <h4 class="mb-0"><i class="bi bi-cash-coin"></i> Creditor Account</h4>
+  <h4 class="mb-0"><i class="bi bi-cash-coin"></i> Loan Account</h4>
   <form class="d-flex gap-2" method="get">
     <select name="status" class="form-select form-select-sm" onchange="this.form.submit()">
       <option value="all" {{ 'selected' if status == 'all' }}>All</option>
       <option value="outstanding" {{ 'selected' if status == 'outstanding' }}>Outstanding only</option>
-      <option value="partial" {{ 'selected' if status == 'partial' }}>Partially paid only</option>
-      <option value="paid" {{ 'selected' if status == 'paid' }}>Fully paid only</option>
+      <option value="partial" {{ 'selected' if status == 'partial' }}>Partially repaid only</option>
+      <option value="paid" {{ 'selected' if status == 'paid' }}>Fully repaid only</option>
     </select>
     <button class="btn btn-sm btn-outline-secondary" type="button" onclick="window.print()"><i class="bi bi-printer"></i></button>
     <a class="btn btn-sm btn-outline-success" href="{{ url_for('export_credits_xlsx', status=status) }}"><i class="bi bi-file-earmark-excel"></i> Excel</a>
   </form>
 </div>
 
-<p class="text-muted small">Money the collection owes someone — e.g. a supplier, or someone who paid for something on the group's behalf. Paid back at the same amount (no interest), and kept separate from the Dashboard's collected/expenses/net figures, since it's a liability until settled, not an expense yet.</p>
+<p class="text-muted small">Short-term, interest-free loans the collection gives out to someone — e.g. to help a contributor with a temporary need. Giving the loan is cash out straight away; what the borrower repays back is cash in. Kept separate from the Dashboard's collected/expenses/net figures, since it's money lent out, not an expense.</p>
 
 <div class="row g-2 mb-3">
   <div class="col-6 col-md-4">
     <div class="card stat-card text-bg-primary h-100">
       <div class="card-body">
-        <div class="small opacity-75">Total owed (all time)</div>
-        <div class="fs-5 fw-bold">${{ "%.2f"|format(total_owed) }}</div>
+        <div class="small opacity-75">Total loaned (all time)</div>
+        <div class="fs-5 fw-bold">${{ "%.2f"|format(total_loaned) }}</div>
       </div>
     </div>
   </div>
@@ -37,7 +37,7 @@
   <div class="col-12 col-md-4">
     <div class="card stat-card text-bg-success h-100">
       <div class="card-body">
-        <div class="small opacity-75">Paid</div>
+        <div class="small opacity-75">Repaid</div>
         <div class="fs-5 fw-bold">${{ "%.2f"|format(total_paid) }}</div>
       </div>
     </div>
@@ -47,20 +47,20 @@
 {% if current_user.can_edit %}
 <div class="card mb-3">
   <div class="card-header d-flex justify-content-between align-items-center">
-    <span>Creditors</span>
+    <span>Borrowers</span>
     <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#manage-creditors">
-      <i class="bi bi-people"></i> Manage creditors
+      <i class="bi bi-people"></i> Manage borrowers
     </button>
   </div>
   <div class="collapse" id="manage-creditors">
     <div class="card-body">
       <form method="post" action="{{ url_for('add_creditor') }}" class="row g-2 align-items-end mb-3">
         <div class="col-12 col-md-8">
-          <label class="form-label small mb-0">New creditor name</label>
+          <label class="form-label small mb-0">New borrower name</label>
           <input type="text" name="name" class="form-control" required>
         </div>
         <div class="col-12 col-md-4">
-          <button class="btn btn-primary w-100" type="submit"><i class="bi bi-plus-lg"></i> Add creditor</button>
+          <button class="btn btn-primary w-100" type="submit"><i class="bi bi-plus-lg"></i> Add borrower</button>
         </div>
       </form>
       {% if creditors %}
@@ -70,10 +70,10 @@
           {% for p in creditors %}
           <tr>
             <td>{{ p.name }}{% if not p.active %} <span class="badge bg-secondary">Inactive</span>{% endif %}</td>
-            <td class="text-center">{{ p.credits.count() }} credit(s)</td>
+            <td class="text-center">{{ p.credits.count() }} loan(s)</td>
             <td class="text-end">
               <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#edit-credr-{{ p.id }}"><i class="bi bi-pencil"></i></button>
-              <form method="post" action="{{ url_for('delete_creditor', creditor_id=p.id) }}" class="d-inline" onsubmit="return confirm('Delete this creditor? Only possible if they have no credit entries.');">
+              <form method="post" action="{{ url_for('delete_creditor', creditor_id=p.id) }}" class="d-inline" onsubmit="return confirm('Delete this borrower? Only possible if they have no loan entries.');">
                 <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
               </form>
             </td>
@@ -100,21 +100,21 @@
         </tbody>
       </table>
       {% else %}
-      <p class="text-muted small mb-0">No creditors yet — add one above.</p>
+      <p class="text-muted small mb-0">No borrowers yet — add one above.</p>
       {% endif %}
     </div>
   </div>
 </div>
 
 <div class="card mb-3">
-  <div class="card-header">Record an amount owed</div>
+  <div class="card-header">Record a loan given</div>
   <div class="card-body">
     {% if not active_creditors %}
-    <p class="text-muted small mb-0">Add a creditor above first, then you can record what's owed to them here.</p>
+    <p class="text-muted small mb-0">Add a borrower above first, then you can record a loan to them here.</p>
     {% else %}
     <form method="post" action="{{ url_for('add_credit') }}" class="row g-2 align-items-end">
       <div class="col-12 col-md-3">
-        <label class="form-label small mb-0">Creditor</label>
+        <label class="form-label small mb-0">Borrower</label>
         <select name="creditor_id" class="form-select" required>
           <option value="">Choose…</option>
           {% for p in active_creditors %}
@@ -145,12 +145,12 @@
 
 <div class="card">
   <div class="card-header d-flex justify-content-between">
-    <span>{{ {'all': 'All credits', 'outstanding': 'Outstanding credits', 'partial': 'Partially paid credits', 'paid': 'Fully paid credits'}[status] }}</span>
+    <span>{{ {'all': 'All loans', 'outstanding': 'Outstanding loans', 'partial': 'Partially repaid loans', 'paid': 'Fully repaid loans'}[status] }}</span>
     <span class="fw-semibold">Total: ${{ "%.2f"|format(items|sum(attribute="amount")) }}</span>
   </div>
   <div class="table-responsive">
     <table class="table table-sm mb-0 align-middle">
-      <thead><tr><th>Date</th><th>Creditor</th><th class="text-end">Amount</th><th>Note</th><th class="text-end">Paid</th><th class="text-end">Outstanding</th><th class="text-center">Status</th><th></th></tr></thead>
+      <thead><tr><th>Date</th><th>Borrower</th><th class="text-end">Amount</th><th>Note</th><th class="text-end">Repaid</th><th class="text-end">Outstanding</th><th class="text-center">Status</th><th></th></tr></thead>
       <tbody>
         {% for c in items %}
         <tr>
@@ -162,7 +162,7 @@
           <td class="text-end">${{ "%.2f"|format(c.outstanding_amount) }}</td>
           <td class="text-center">
             {% if c.status == 'paid' %}
-              <span class="badge bg-success">Paid in full</span>
+              <span class="badge bg-success">Repaid in full</span>
             {% elif c.status == 'partial' %}
               <span class="badge bg-info text-dark">Partial</span>
             {% else %}
@@ -172,9 +172,9 @@
           <td class="text-end no-print">
             {% if current_user.can_edit %}
             <div class="d-flex gap-1 justify-content-end">
-              <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#pay-cred-{{ c.id }}" title="Payments / instalments"><i class="bi bi-cash"></i></button>
+              <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#pay-cred-{{ c.id }}" title="Repayments / instalments"><i class="bi bi-cash"></i></button>
               <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#edit-cred-{{ c.id }}"><i class="bi bi-pencil"></i></button>
-              <form method="post" action="{{ url_for('delete_credit', credit_id=c.id) }}" onsubmit="return confirm('Delete this credit entry and all its payment instalments?');">
+              <form method="post" action="{{ url_for('delete_credit', credit_id=c.id) }}" onsubmit="return confirm('Delete this loan entry and all its repayment instalments?');">
                 <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
               </form>
             </div>
@@ -195,7 +195,7 @@
                     <td class="text-end">${{ "%.2f"|format(p.amount) }}</td>
                     <td>{{ p.note or '—' }}</td>
                     <td class="text-end">
-                      <form method="post" action="{{ url_for('delete_credit_payment', payment_id=p.id) }}" onsubmit="return confirm('Remove this payment instalment?');">
+                      <form method="post" action="{{ url_for('delete_credit_payment', payment_id=p.id) }}" onsubmit="return confirm('Remove this repayment instalment?');">
                         <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
                       </form>
                     </td>
@@ -219,11 +219,11 @@
                   <input type="text" name="note" class="form-control form-control-sm" placeholder="Optional">
                 </div>
                 <div class="col-12 col-md-2">
-                  <button class="btn btn-sm btn-success w-100" type="submit">Record payment</button>
+                  <button class="btn btn-sm btn-success w-100" type="submit">Record repayment</button>
                 </div>
               </form>
               {% else %}
-              <p class="text-muted small mb-0">Paid in full — nothing more owed.</p>
+              <p class="text-muted small mb-0">Repaid in full — nothing more outstanding.</p>
               {% endif %}
             </div>
           </td>
@@ -255,7 +255,7 @@
         </tr>
         {% endif %}
         {% else %}
-        <tr><td colspan="8" class="text-center text-muted py-4">No credits recorded.</td></tr>
+        <tr><td colspan="8" class="text-center text-muted py-4">No loans recorded.</td></tr>
         {% endfor %}
       </tbody>
     </table>

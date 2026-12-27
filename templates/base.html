@@ -28,7 +28,7 @@
         <li class="nav-item"><a class="nav-link" href="{{ url_for('balance_report') }}"><i class="bi bi-wallet2"></i> Balance</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('cash_account') }}"><i class="bi bi-journal-text"></i> Cash Account</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('deposits') }}"><i class="bi bi-piggy-bank"></i> Deposit Account</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('creditors_page') }}"><i class="bi bi-cash-coin"></i> Creditor Account</a></li>
+        <li class="nav-item"><a class="nav-link" href="{{ url_for('creditors_page') }}"><i class="bi bi-cash-coin"></i> Loan Account</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('bajaj_dashboard') }}"><i class="bi bi-truck-front"></i> Bajaj</a></li>
         {% if current_user.is_admin %}
         <li class="nav-item"><a class="nav-link" href="{{ url_for('users') }}"><i class="bi bi-person-badge"></i> Users</a></li>
