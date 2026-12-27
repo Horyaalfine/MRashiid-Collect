@@ -1446,14 +1446,6 @@ with app.app_context():
     backfill_rate_history()
     seed_admin_if_empty()
 
-    # TEMPORARY diagnostic — user reports Cash Account 2026 opening balance = -1860
-    _ca = compute_cash_account(2026)
-    print(f"==> DIAG3: cash_account(2026) opening={_ca['opening_balance']} closing={_ca['closing_balance']}", flush=True)
-    _ca25 = compute_cash_account(2025)
-    print(f"==> DIAG3: cash_account(2025) opening={_ca25['opening_balance']} closing={_ca25['closing_balance']}", flush=True)
-    _pre2026 = [p for p in Payment.query.filter(Payment.paid.is_(True), Payment.paid_on.isnot(None)).all() if p.paid_on.year < 2026]
-    print(f"==> DIAG3: payments with paid_on year < 2026: count={len(_pre2026)} total=${sum(float(p.amount) for p in _pre2026)}", flush=True)
-
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
