@@ -334,7 +334,7 @@ def dashboard():
         today_year=today.year, today_month=today.month,
         expected_total=expected_total, collected_total=collected_total,
         year_expected=float(year_expected), year_collected=float(year_collected),
-        year_expenses=float(year_expenses), balance=balance,
+        year_expenses=float(year_expenses), year_assets=float(year_assets), balance=balance,
         recent_expenses=recent_expenses,
         contributor_count=len(contributors),
     )
