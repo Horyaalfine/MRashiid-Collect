@@ -14,7 +14,7 @@
   </form>
 </div>
 
-<p class="text-muted small">Every contribution received and expense paid, in order, with a running balance — like a cash book for {{ year }}.</p>
+<p class="text-muted small">Every contribution received, expense paid, deposit received/repaid and credit repaid, in order, with a running balance — like a cash book for {{ year }}. (A credit's creation isn't cash in — only its repayments are, since it just records what's owed.)</p>
 
 <div class="row g-2 mb-3">
   <div class="col-4"><div class="card stat-card text-bg-secondary h-100"><div class="card-body"><div class="small opacity-75">Opening balance</div><div class="fs-5 fw-bold">${{ "%.2f"|format(opening_balance) }}</div></div></div></div>

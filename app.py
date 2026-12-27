@@ -1326,20 +1326,35 @@ def _cash_account_years():
     years |= set(
         y for (y,) in db.session.query(extract("year", FixedAsset.purchase_date)).distinct().all() if y is not None
     )
+    years |= set(
+        y for (y,) in db.session.query(extract("year", Deposit.deposit_date)).distinct().all() if y is not None
+    )
+    years |= set(
+        y for (y,) in db.session.query(extract("year", DepositRepayment.paid_date)).distinct().all() if y is not None
+    )
+    years |= set(
+        y for (y,) in db.session.query(extract("year", CreditPayment.paid_date)).distinct().all() if y is not None
+    )
     years.add(date.today().year)
     return sorted(int(y) for y in years)
 
 
 def compute_cash_account(year):
-    """A running cash-book ledger: every actual money-in (payment received, by its
-    paid date) and money-out (expense or fixed-asset purchase, by its date)
-    transaction, in order, with a running balance — plus the opening balance
-    brought forward into `year`. A fixed asset (e.g. the Bajaj) is bought with the
-    group's cash, so its cost shows here as a cash outflow even though it's also
-    kept as an asset on record in the Bajaj > Fixed Assets section."""
+    """A running cash-book ledger: every actual money-in (payment received, deposit
+    received) and money-out (expense, fixed-asset purchase, deposit repayment,
+    credit repayment) transaction, by its date, in order, with a running balance —
+    plus the opening balance brought forward into `year`. A fixed asset (e.g. the
+    Bajaj) is bought with the group's cash, so its cost shows here as a cash
+    outflow even though it's also kept as an asset on record in the Bajaj > Fixed
+    Assets section. A Credit's creation is NOT cash in (it just records what's
+    owed — e.g. a supplier who paid on the group's behalf), so only its repayment
+    instalments appear here, as cash out."""
     paid_payments = Payment.query.filter(Payment.paid.is_(True), Payment.paid_on.isnot(None)).all()
     expenses = Expense.query.all()
     assets = FixedAsset.query.all()
+    deposits = Deposit.query.all()
+    deposit_repayments = DepositRepayment.query.all()
+    credit_payments = CreditPayment.query.all()
 
     txns = []
     for p in paid_payments:
@@ -1359,6 +1374,28 @@ def compute_cash_account(year):
             "date": a.purchase_date, "kind": "out",
             "description": f"Fixed asset purchase: {a.name}",
             "amount": float(a.cost),
+        })
+    for d in deposits:
+        # Money actually handed over by the depositor — real cash in.
+        txns.append({
+            "date": d.deposit_date, "kind": "in",
+            "description": f"{d.depositor.name} — deposit received",
+            "amount": float(d.amount),
+        })
+    for r in deposit_repayments:
+        # Repaying a deposit instalment is real cash leaving the collection.
+        txns.append({
+            "date": r.paid_date, "kind": "out",
+            "description": f"{r.deposit.depositor.name} — deposit repayment",
+            "amount": float(r.amount),
+        })
+    for cp in credit_payments:
+        # Settling a credit instalment is real cash leaving the collection.
+        # (The credit itself isn't cash in — it just records what's owed.)
+        txns.append({
+            "date": cp.paid_date, "kind": "out",
+            "description": f"{cp.credit.creditor.name} — credit repayment",
+            "amount": float(cp.amount),
         })
     txns.sort(key=lambda t: (t["date"], 0 if t["kind"] == "in" else 1))
 
