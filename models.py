@@ -70,9 +70,6 @@ class Contributor(db.Model):
     rates = db.relationship(
         "ContributionRate", backref="contributor", cascade="all, delete-orphan", lazy="dynamic"
     )
-    deposits = db.relationship(
-        "Deposit", backref="contributor", cascade="all, delete-orphan", lazy="dynamic"
-    )
 
     def payment_for(self, year, month):
         return self.payments.filter_by(year=year, month=month).first()
@@ -211,8 +208,24 @@ class VehicleExpense(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class Depositor(db.Model):
+    """A person who places short-term deposits with the collection. Kept as its
+    own simple list, separate from monthly Contributors, since not everyone who
+    deposits is necessarily a monthly contributor (and vice versa)."""
+    __tablename__ = "depositors"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    active = db.Column(db.Boolean, default=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    deposits = db.relationship(
+        "Deposit", backref="depositor", cascade="all, delete-orphan", lazy="dynamic"
+    )
+
+
 class Deposit(db.Model):
-    """A short-term, interest-free deposit (loan) a contributor gives to the
+    """A short-term, interest-free deposit (loan) a depositor gives to the
     collection — e.g. to cover a temporary cash shortfall — to be repaid later
     at the same amount. Tracked separately from monthly contributions, and
     kept out of the Dashboard/reports' collected-expenses-net figures, since
@@ -220,7 +233,7 @@ class Deposit(db.Model):
     __tablename__ = "deposits"
 
     id = db.Column(db.Integer, primary_key=True)
-    contributor_id = db.Column(db.Integer, db.ForeignKey("contributors.id"), nullable=False)
+    depositor_id = db.Column(db.Integer, db.ForeignKey("depositors.id"), nullable=False)
     amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
     deposit_date = db.Column(db.Date, nullable=False, default=date.today)
     note = db.Column(db.String(255))

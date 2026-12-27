@@ -45,15 +45,79 @@
 
 {% if current_user.can_edit %}
 <div class="card mb-3">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <span>Depositors</span>
+    <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#manage-depositors">
+      <i class="bi bi-people"></i> Manage depositors
+    </button>
+  </div>
+  <div class="collapse" id="manage-depositors">
+    <div class="card-body">
+      <form method="post" action="{{ url_for('add_depositor') }}" class="row g-2 align-items-end mb-3">
+        <div class="col-12 col-md-8">
+          <label class="form-label small mb-0">New depositor name</label>
+          <input type="text" name="name" class="form-control" required>
+        </div>
+        <div class="col-12 col-md-4">
+          <button class="btn btn-primary w-100" type="submit"><i class="bi bi-plus-lg"></i> Add depositor</button>
+        </div>
+      </form>
+      {% if depositors %}
+      <table class="table table-sm align-middle mb-0">
+        <thead><tr><th>Name</th><th class="text-center">Active</th><th></th></tr></thead>
+        <tbody>
+          {% for p in depositors %}
+          <tr>
+            <td>{{ p.name }}{% if not p.active %} <span class="badge bg-secondary">Inactive</span>{% endif %}</td>
+            <td class="text-center">{{ p.deposits.count() }} deposit(s)</td>
+            <td class="text-end">
+              <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#edit-depr-{{ p.id }}"><i class="bi bi-pencil"></i></button>
+              <form method="post" action="{{ url_for('delete_depositor', depositor_id=p.id) }}" class="d-inline" onsubmit="return confirm('Delete this depositor? Only possible if they have no deposit entries.');">
+                <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+              </form>
+            </td>
+          </tr>
+          <tr class="collapse" id="edit-depr-{{ p.id }}">
+            <td colspan="3">
+              <form method="post" action="{{ url_for('edit_depositor', depositor_id=p.id) }}" class="row g-2 align-items-end">
+                <div class="col-12 col-md-6">
+                  <input type="text" name="name" class="form-control form-control-sm" value="{{ p.name }}" required>
+                </div>
+                <div class="col-auto">
+                  <div class="form-check">
+                    <input type="checkbox" name="active" class="form-check-input" id="active-{{ p.id }}" {{ 'checked' if p.active }}>
+                    <label class="form-check-label small" for="active-{{ p.id }}">Active</label>
+                  </div>
+                </div>
+                <div class="col-auto">
+                  <button class="btn btn-sm btn-primary" type="submit">Save (rename)</button>
+                </div>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p class="text-muted small mb-0">No depositors yet — add one above.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="card mb-3">
   <div class="card-header">Record a deposit</div>
   <div class="card-body">
+    {% if not active_depositors %}
+    <p class="text-muted small mb-0">Add a depositor above first, then you can record a deposit from them here.</p>
+    {% else %}
     <form method="post" action="{{ url_for('add_deposit') }}" class="row g-2 align-items-end">
       <div class="col-12 col-md-3">
-        <label class="form-label small mb-0">Contributor</label>
-        <select name="contributor_id" class="form-select" required>
+        <label class="form-label small mb-0">Depositor</label>
+        <select name="depositor_id" class="form-select" required>
           <option value="">Choose…</option>
-          {% for c in contributors %}
-          <option value="{{ c.id }}">{{ c.name }}</option>
+          {% for p in active_depositors %}
+          <option value="{{ p.id }}">{{ p.name }}</option>
           {% endfor %}
         </select>
       </div>
@@ -73,6 +137,7 @@
         <button class="btn btn-primary w-100" type="submit"><i class="bi bi-plus-lg"></i></button>
       </div>
     </form>
+    {% endif %}
   </div>
 </div>
 {% endif %}
@@ -84,12 +149,12 @@
   </div>
   <div class="table-responsive">
     <table class="table table-sm mb-0 align-middle">
-      <thead><tr><th>Date</th><th>Contributor</th><th class="text-end">Amount</th><th>Note</th><th class="text-center">Status</th><th></th></tr></thead>
+      <thead><tr><th>Date</th><th>Depositor</th><th class="text-end">Amount</th><th>Note</th><th class="text-center">Status</th><th></th></tr></thead>
       <tbody>
         {% for d in items %}
         <tr>
           <td>{{ d.deposit_date.strftime('%d %b %Y') }}</td>
-          <td><a href="{{ url_for('statement', contributor_id=d.contributor_id) }}">{{ d.contributor.name }}</a></td>
+          <td>{{ d.depositor.name }}</td>
           <td class="text-end">${{ "%.2f"|format(d.amount) }}</td>
           <td>{{ d.note or '—' }}</td>
           <td class="text-center">
@@ -125,9 +190,9 @@
           <td colspan="6">
             <form method="post" action="{{ url_for('edit_deposit', deposit_id=d.id) }}" class="row g-2">
               <div class="col-12 col-md-3">
-                <select name="contributor_id" class="form-select form-select-sm">
-                  {% for c in contributors %}
-                  <option value="{{ c.id }}" {{ 'selected' if c.id == d.contributor_id }}>{{ c.name }}</option>
+                <select name="depositor_id" class="form-select form-select-sm">
+                  {% for p in depositors %}
+                  <option value="{{ p.id }}" {{ 'selected' if p.id == d.depositor_id }}>{{ p.name }}</option>
                   {% endfor %}
                 </select>
               </div>

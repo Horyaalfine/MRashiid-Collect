@@ -18,7 +18,7 @@ from calendar import monthrange
 
 from models import (
     db, Contributor, Payment, Expense, MONTH_NAMES, VehicleIncome, VehicleExpense,
-    FixedAsset, User, ROLES, ROLE_LABELS, ContributionRate, Deposit,
+    FixedAsset, User, ROLES, ROLE_LABELS, ContributionRate, Deposit, Depositor,
 )
 
 app = Flask(__name__)
@@ -684,12 +684,13 @@ def deposits():
     total_outstanding = sum(float(d.amount) for d in Deposit.query.filter_by(repaid=False).all())
     total_repaid = total_deposited - total_outstanding
 
-    contributors = Contributor.query.order_by(Contributor.name).all()
+    depositors = Depositor.query.order_by(Depositor.name).all()
+    active_depositors = [p for p in depositors if p.active]
 
     return render_template(
         "deposits.html", items=items, status=status, today=today,
         total_deposited=total_deposited, total_outstanding=total_outstanding,
-        total_repaid=total_repaid, contributors=contributors,
+        total_repaid=total_repaid, depositors=depositors, active_depositors=active_depositors,
     )
 
 
@@ -704,25 +705,67 @@ def export_deposits_xlsx():
         q = q.filter_by(repaid=True)
     items = q.order_by(Deposit.deposit_date.desc(), Deposit.id.desc()).all()
     rows = [
-        [d.deposit_date.isoformat(), d.contributor.name, float(d.amount), d.note or "",
+        [d.deposit_date.isoformat(), d.depositor.name, float(d.amount), d.note or "",
          "Repaid" if d.repaid else "Outstanding",
          d.repaid_date.isoformat() if d.repaid_date else ""]
         for d in items
     ]
     rows.append(["", "Total", sum(float(d.amount) for d in items), "", "", ""])
     return build_xlsx(
-        [("Deposits", ["Date", "Contributor", "Amount", "Note", "Status", "Repaid on"], rows)],
+        [("Deposits", ["Date", "Depositor", "Amount", "Note", "Status", "Repaid on"], rows)],
         f"deposits_{status}.xlsx",
     )
+
+
+@app.route("/depositors/add", methods=["POST"])
+@editor_required
+def add_depositor():
+    name = request.form.get("name", "").strip()
+    if not name:
+        flash("Depositor name is required.", "danger")
+        return redirect(url_for("deposits"))
+    db.session.add(Depositor(name=name))
+    db.session.commit()
+    flash(f"Added depositor: {name}.", "success")
+    return redirect(url_for("deposits"))
+
+
+@app.route("/depositors/<int:depositor_id>/edit", methods=["POST"])
+@editor_required
+def edit_depositor(depositor_id):
+    p = Depositor.query.get_or_404(depositor_id)
+    name = request.form.get("name", "").strip()
+    if not name:
+        flash("Depositor name is required.", "danger")
+        return redirect(url_for("deposits"))
+    p.name = name
+    p.active = request.form.get("active") == "on"
+    db.session.commit()
+    flash(f"Updated depositor: {p.name}.", "success")
+    return redirect(url_for("deposits"))
+
+
+@app.route("/depositors/<int:depositor_id>/delete", methods=["POST"])
+@editor_required
+def delete_depositor(depositor_id):
+    p = Depositor.query.get_or_404(depositor_id)
+    if p.deposits.count():
+        flash(f"Can't delete {p.name} — they have deposit entries on record. "
+              "Mark them inactive instead.", "danger")
+        return redirect(url_for("deposits"))
+    db.session.delete(p)
+    db.session.commit()
+    flash(f"Deleted depositor: {p.name}.", "success")
+    return redirect(url_for("deposits"))
 
 
 @app.route("/deposits/add", methods=["POST"])
 @editor_required
 def add_deposit():
-    contributor_id = request.form.get("contributor_id", type=int)
-    contributor = Contributor.query.get(contributor_id) if contributor_id else None
-    if not contributor:
-        flash("Please select a contributor.", "danger")
+    depositor_id = request.form.get("depositor_id", type=int)
+    depositor = Depositor.query.get(depositor_id) if depositor_id else None
+    if not depositor:
+        flash("Please select a depositor.", "danger")
         return redirect(url_for("deposits"))
     try:
         d = datetime.strptime(request.form.get("deposit_date"), "%Y-%m-%d").date()
@@ -733,10 +776,10 @@ def add_deposit():
         flash("Deposit amount must be greater than zero.", "danger")
         return redirect(url_for("deposits"))
     note = request.form.get("note", "").strip()
-    dep = Deposit(contributor_id=contributor.id, amount=float(amount), deposit_date=d, note=note)
+    dep = Deposit(depositor_id=depositor.id, amount=float(amount), deposit_date=d, note=note)
     db.session.add(dep)
     db.session.commit()
-    flash(f"Deposit of ${float(amount):.2f} from {contributor.name} recorded.", "success")
+    flash(f"Deposit of ${float(amount):.2f} from {depositor.name} recorded.", "success")
     return redirect(url_for("deposits"))
 
 
@@ -744,9 +787,9 @@ def add_deposit():
 @editor_required
 def edit_deposit(deposit_id):
     dep = Deposit.query.get_or_404(deposit_id)
-    contributor_id = request.form.get("contributor_id", type=int)
-    if contributor_id:
-        dep.contributor_id = contributor_id
+    depositor_id = request.form.get("depositor_id", type=int)
+    if depositor_id:
+        dep.depositor_id = depositor_id
     dep.deposit_date = _parse_date(request.form.get("deposit_date"), default=dep.deposit_date)
     amount = request.form.get("amount", "").strip()
     if amount:
@@ -764,7 +807,7 @@ def repay_deposit(deposit_id):
     dep.repaid = True
     dep.repaid_date = _parse_date(request.form.get("repaid_date"), default=date.today())
     db.session.commit()
-    flash(f"Marked ${float(dep.amount):.2f} to {dep.contributor.name} as repaid.", "success")
+    flash(f"Marked ${float(dep.amount):.2f} to {dep.depositor.name} as repaid.", "success")
     return redirect(url_for("deposits"))
 
 
@@ -1568,13 +1611,38 @@ def seed_admin_if_empty():
               f"You'll be asked to change it on first login.")
 
 
+def _one_time_add_depositor_column():
+    """One-off, non-destructive: the deposits table is moving from a contributor_id
+    FK to a new, separate depositor_id FK (depositors table), so depositors no
+    longer have to be existing monthly Contributors. Rather than dropping/rebuilding
+    the table, this just adds the new nullable depositor_id column and relaxes the
+    old contributor_id column's NOT NULL constraint — no existing data is touched
+    or removed (deposits had zero rows at the time of this change anyway, confirmed
+    via diagnostic). On a fresh database, deposits is already created with the
+    current (depositor_id-only) schema by create_all(), so this is a no-op there."""
+    from sqlalchemy import inspect as sa_inspect
+    inspector = sa_inspect(db.engine)
+    if "deposits" not in inspector.get_table_names():
+        return
+    columns = [c["name"] for c in inspector.get_columns("deposits")]
+    if "depositor_id" not in columns:
+        db.session.execute(db.text(
+            "ALTER TABLE deposits ADD COLUMN depositor_id INTEGER REFERENCES depositors(id)"
+        ))
+    if "contributor_id" in columns:
+        db.session.execute(db.text(
+            "ALTER TABLE deposits ALTER COLUMN contributor_id DROP NOT NULL"
+        ))
+    db.session.commit()
+
+
 with app.app_context():
     db.create_all()
+    _one_time_add_depositor_column()
     seed_if_empty()
     fix_legacy_joined_dates()
     backfill_rate_history()
     seed_admin_if_empty()
-    print(f"DIAG5 deposit count={Deposit.query.count()}", flush=True)
 
 
 if __name__ == "__main__":
