@@ -79,6 +79,15 @@
         </tr>
         {% endfor %}
       </tbody>
+      <tfoot>
+        <tr class="table-light fw-semibold">
+          <td>Total</td>
+          <td class="text-end">${{ "%.2f"|format(per_contributor|sum(attribute="due")) }}</td>
+          <td class="text-end">${{ "%.2f"|format(per_contributor|sum(attribute="paid_amount")) }}</td>
+          <td class="text-end">${{ "%.2f"|format(per_contributor|sum(attribute="outstanding")) }}</td>
+          <td class="text-center"></td>
+        </tr>
+      </tfoot>
     </table>
   </div>
 </div>
