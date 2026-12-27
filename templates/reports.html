@@ -25,7 +25,7 @@
   <div class="col-4"><div class="card stat-card text-bg-success h-100"><div class="card-body"><div class="small opacity-75">{{ year }} collected</div><div class="fs-5 fw-bold">${{ "%.2f"|format(year_collected) }}</div></div></div></div>
   <div class="col-4"><div class="card stat-card text-bg-warning h-100"><div class="card-body"><div class="small opacity-75">{{ year }} expenses</div><div class="fs-5 fw-bold">${{ "%.2f"|format(year_expenses) }}</div></div></div></div>
 </div>
-<div class="alert {{ 'alert-success' if year_net >= 0 else 'alert-danger' }}">Net position for {{ year }}: <strong>${{ "%.2f"|format(year_net) }}</strong> (collected − expenses)</div>
+<div class="alert {{ 'alert-success' if year_net >= 0 else 'alert-danger' }}">Cash balance for {{ year }}: <strong>${{ "%.2f"|format(year_net) }}</strong> (same figure as the Cash Account and Dashboard)</div>
 
 <div class="card mb-3">
   <div class="card-header">Monthly breakdown — {{ year }}</div>

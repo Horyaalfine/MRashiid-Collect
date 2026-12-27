@@ -1032,6 +1032,13 @@ def compute_reports(year, month):
     year_expected = sum(r["expected"] for r in monthly)
     year_collected = sum(r["collected"] for r in monthly)
     year_expenses = sum(r["expenses"] for r in monthly)
+    # Sum of the monthly table's own "Net" column (collected − expenses, per month) —
+    # used only as that table's Total row, so the Total agrees with the rows above it.
+    monthly_net_total = sum(r["net"] for r in monthly)
+
+    # The real cash-in-hand figure for this year — same ledger as the Cash Account
+    # and the Dashboard, so this page's headline always agrees with theirs too.
+    year_net = cash_balance_as_of_year_end(year)
 
     # Per-contributor breakdown, optionally for a single month
     contributors = Contributor.query.order_by(Contributor.name).all()
@@ -1059,7 +1066,7 @@ def compute_reports(year, month):
 
     return {
         "monthly": monthly, "year_expected": year_expected, "year_collected": year_collected,
-        "year_expenses": year_expenses, "year_net": year_collected - year_expenses,
+        "year_expenses": year_expenses, "year_net": year_net, "monthly_net_total": monthly_net_total,
         "per_contributor": per_contributor,
     }
 
@@ -1087,7 +1094,8 @@ def export_reports_xlsx():
 
     monthly_rows = [[r["month_name"], r["expected"], r["collected"], r["outstanding"], r["expenses"], r["net"]]
                      for r in ctx["monthly"]]
-    monthly_rows.append(["Total", ctx["year_expected"], ctx["year_collected"], None, ctx["year_expenses"], ctx["year_net"]])
+    monthly_rows.append(["Total", ctx["year_expected"], ctx["year_collected"], None, ctx["year_expenses"], ctx["monthly_net_total"]])
+    monthly_rows.append(["Cash balance (Cash Account)", None, None, None, None, ctx["year_net"]])
 
     per_contrib_rows = [[r["name"], r["due"], r["paid_amount"], r["outstanding"], r["status"]]
                          for r in ctx["per_contributor"]]
