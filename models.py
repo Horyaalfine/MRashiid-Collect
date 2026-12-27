@@ -118,10 +118,10 @@ class Contributor(db.Model):
         return self.rate_on(today.year, today.month)
 
     @property
-    def current_rate_id(self):
-        """The id of the ContributionRate row actually in effect today — distinct
-        from the most recently *added* row, which may be a future-dated rate
-        change that hasn't started yet."""
+    def current_rate_obj(self):
+        """The ContributionRate row actually in effect today — distinct from the
+        most recently *added* row, which may be a future-dated rate change that
+        hasn't started yet. None if no rate history exists."""
         today = date.today()
         target = today.year * 12 + today.month
         best = None
@@ -129,7 +129,12 @@ class Contributor(db.Model):
             key = r.effective_from.year * 12 + r.effective_from.month
             if key <= target and (best is None or key > (best.effective_from.year * 12 + best.effective_from.month)):
                 best = r
-        return best.id if best else None
+        return best
+
+    @property
+    def current_rate_id(self):
+        r = self.current_rate_obj
+        return r.id if r else None
 
     @property
     def rate_history(self):
