@@ -1447,25 +1447,12 @@ def seed_admin_if_empty():
               f"You'll be asked to change it on first login.")
 
 
-def _one_time_remove_bajaj_asset():
-    """One-off: remove the $2340 Bajaj Tuk-Tuk FixedAsset entry from the collection's
-    own records, per user request — the vehicle's cost/value is tracked separately
-    under the Bajaj income/expense/asset tracker, and shouldn't also reduce the
-    contributor collection account's balance."""
-    a = FixedAsset.query.filter_by(name="Bajaj Tuk-Tuk").filter(FixedAsset.cost == 2340).first()
-    if a:
-        print(f"ONETIME removing FixedAsset id={a.id} name={a.name!r} cost={a.cost}", flush=True)
-        db.session.delete(a)
-        db.session.commit()
-
-
 with app.app_context():
     db.create_all()
     seed_if_empty()
     fix_legacy_joined_dates()
     backfill_rate_history()
     seed_admin_if_empty()
-    _one_time_remove_bajaj_asset()
 
 
 if __name__ == "__main__":
