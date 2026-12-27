@@ -1867,7 +1867,7 @@ def _one_time_add_depositor_column():
 
 
 def _diag6_list_bajaj_loan():
-    for cr in Credit.query.join(Creditor).filter(Creditor.name.ilike("%bajaj%")).all():
+    for cr in Credit.query.all():
         print(f"DIAG6 credit id={cr.id} creditor={cr.creditor.name!r} amount={cr.amount} "
               f"credit_date={cr.credit_date} note={cr.note!r}", flush=True)
         for p in cr.payments:
