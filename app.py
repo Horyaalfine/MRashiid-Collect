@@ -1257,13 +1257,6 @@ with app.app_context():
     print(f"==> DIAG: Payment.year distinct values = {_years}", flush=True)
     print(f"==> DIAG: total Payment rows = {_count}", flush=True)
     print(f"==> DIAG: paid_on years (actual payment dates) = {_paid_years}", flush=True)
-    _mismatches = Payment.query.filter(Payment.paid.is_(True), Payment.paid_on.isnot(None)).all()
-    _mismatch_rows = [
-        (p.contributor.name, p.year, p.month, p.paid_on.isoformat())
-        for p in _mismatches if p.paid_on.year != p.year
-    ]
-    print(f"==> DIAG: mismatched rows (name, period_year, period_month, paid_on) = {_mismatch_rows[:30]}", flush=True)
-    print(f"==> DIAG: mismatch count = {len(_mismatch_rows)}", flush=True)
 
 
 if __name__ == "__main__":
