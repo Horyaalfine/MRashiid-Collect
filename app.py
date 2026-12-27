@@ -19,7 +19,7 @@ from calendar import monthrange
 from models import (
     db, Contributor, Payment, Expense, MONTH_NAMES, VehicleIncome, VehicleExpense,
     FixedAsset, User, ROLES, ROLE_LABELS, ContributionRate, Deposit, Depositor,
-    Credit, Creditor,
+    Credit, Creditor, DepositRepayment, CreditPayment,
 )
 
 app = Flask(__name__)
@@ -673,17 +673,15 @@ def delete_expense(expense_id):
 @login_required
 def deposits():
     today = date.today()
-    status = request.args.get("status", "all")  # all | outstanding | repaid
-    q = Deposit.query
-    if status == "outstanding":
-        q = q.filter_by(repaid=False)
-    elif status == "repaid":
-        q = q.filter_by(repaid=True)
-    items = q.order_by(Deposit.deposit_date.desc(), Deposit.id.desc()).all()
+    status = request.args.get("status", "all")  # all | outstanding | partial | repaid
+    items = Deposit.query.order_by(Deposit.deposit_date.desc(), Deposit.id.desc()).all()
+    if status in ("outstanding", "partial", "repaid"):
+        items = [d for d in items if d.status == status]
 
-    total_deposited = sum(float(d.amount) for d in Deposit.query.all())
-    total_outstanding = sum(float(d.amount) for d in Deposit.query.filter_by(repaid=False).all())
-    total_repaid = total_deposited - total_outstanding
+    all_deposits = Deposit.query.all()
+    total_deposited = sum(float(d.amount) for d in all_deposits)
+    total_repaid_amt = sum(d.total_repaid for d in all_deposits)
+    total_outstanding = total_deposited - total_repaid_amt
 
     depositors = Depositor.query.order_by(Depositor.name).all()
     active_depositors = [p for p in depositors if p.active]
@@ -691,7 +689,7 @@ def deposits():
     return render_template(
         "deposits.html", items=items, status=status, today=today,
         total_deposited=total_deposited, total_outstanding=total_outstanding,
-        total_repaid=total_repaid, depositors=depositors, active_depositors=active_depositors,
+        total_repaid=total_repaid_amt, depositors=depositors, active_depositors=active_depositors,
     )
 
 
@@ -699,21 +697,19 @@ def deposits():
 @login_required
 def export_deposits_xlsx():
     status = request.args.get("status", "all")
-    q = Deposit.query
-    if status == "outstanding":
-        q = q.filter_by(repaid=False)
-    elif status == "repaid":
-        q = q.filter_by(repaid=True)
-    items = q.order_by(Deposit.deposit_date.desc(), Deposit.id.desc()).all()
+    items = Deposit.query.order_by(Deposit.deposit_date.desc(), Deposit.id.desc()).all()
+    if status in ("outstanding", "partial", "repaid"):
+        items = [d for d in items if d.status == status]
+    status_labels = {"outstanding": "Outstanding", "partial": "Partially repaid", "repaid": "Repaid"}
     rows = [
         [d.deposit_date.isoformat(), d.depositor.name, float(d.amount), d.note or "",
-         "Repaid" if d.repaid else "Outstanding",
-         d.repaid_date.isoformat() if d.repaid_date else ""]
+         status_labels[d.status], d.total_repaid, d.outstanding_amount]
         for d in items
     ]
-    rows.append(["", "Total", sum(float(d.amount) for d in items), "", "", ""])
+    rows.append(["", "Total", sum(float(d.amount) for d in items), "", "",
+                 sum(d.total_repaid for d in items), sum(d.outstanding_amount for d in items)])
     return build_xlsx(
-        [("Deposits", ["Date", "Depositor", "Amount", "Note", "Status", "Repaid on"], rows)],
+        [("Deposits", ["Date", "Depositor", "Amount", "Note", "Status", "Repaid so far", "Outstanding"], rows)],
         f"deposits_{status}.xlsx",
     )
 
@@ -801,25 +797,33 @@ def edit_deposit(deposit_id):
     return redirect(url_for("deposits"))
 
 
-@app.route("/deposits/<int:deposit_id>/repay", methods=["POST"])
+@app.route("/deposits/<int:deposit_id>/repayments/add", methods=["POST"])
 @editor_required
-def repay_deposit(deposit_id):
+def add_deposit_repayment(deposit_id):
     dep = Deposit.query.get_or_404(deposit_id)
-    dep.repaid = True
-    dep.repaid_date = _parse_date(request.form.get("repaid_date"), default=date.today())
+    amount = request.form.get("amount", "0").strip() or "0"
+    amount = float(amount)
+    if amount <= 0:
+        flash("Repayment amount must be greater than zero.", "danger")
+        return redirect(url_for("deposits"))
+    if amount > dep.outstanding_amount + 0.01:
+        flash(f"That's more than the ${dep.outstanding_amount:.2f} still outstanding on this deposit.", "danger")
+        return redirect(url_for("deposits"))
+    d = _parse_date(request.form.get("paid_date"), default=date.today())
+    note = request.form.get("note", "").strip()
+    db.session.add(DepositRepayment(deposit_id=dep.id, amount=amount, paid_date=d, note=note))
     db.session.commit()
-    flash(f"Marked ${float(dep.amount):.2f} to {dep.depositor.name} as repaid.", "success")
+    flash(f"Recorded ${amount:.2f} repaid by {dep.depositor.name}.", "success")
     return redirect(url_for("deposits"))
 
 
-@app.route("/deposits/<int:deposit_id>/unrepay", methods=["POST"])
+@app.route("/deposits/repayments/<int:repayment_id>/delete", methods=["POST"])
 @editor_required
-def unrepay_deposit(deposit_id):
-    dep = Deposit.query.get_or_404(deposit_id)
-    dep.repaid = False
-    dep.repaid_date = None
+def delete_deposit_repayment(repayment_id):
+    r = DepositRepayment.query.get_or_404(repayment_id)
+    db.session.delete(r)
     db.session.commit()
-    flash("Deposit marked as outstanding again.", "success")
+    flash("Repayment instalment removed.", "success")
     return redirect(url_for("deposits"))
 
 
@@ -837,17 +841,15 @@ def delete_deposit(deposit_id):
 @login_required
 def creditors_page():
     today = date.today()
-    status = request.args.get("status", "all")  # all | outstanding | paid
-    q = Credit.query
-    if status == "outstanding":
-        q = q.filter_by(paid=False)
-    elif status == "paid":
-        q = q.filter_by(paid=True)
-    items = q.order_by(Credit.credit_date.desc(), Credit.id.desc()).all()
+    status = request.args.get("status", "all")  # all | outstanding | partial | paid
+    items = Credit.query.order_by(Credit.credit_date.desc(), Credit.id.desc()).all()
+    if status in ("outstanding", "partial", "paid"):
+        items = [c for c in items if c.status == status]
 
-    total_owed = sum(float(c.amount) for c in Credit.query.all())
-    total_outstanding = sum(float(c.amount) for c in Credit.query.filter_by(paid=False).all())
-    total_paid = total_owed - total_outstanding
+    all_credits = Credit.query.all()
+    total_owed = sum(float(c.amount) for c in all_credits)
+    total_paid_amt = sum(c.total_paid for c in all_credits)
+    total_outstanding = total_owed - total_paid_amt
 
     creditors = Creditor.query.order_by(Creditor.name).all()
     active_creditors = [p for p in creditors if p.active]
@@ -855,7 +857,7 @@ def creditors_page():
     return render_template(
         "creditors.html", items=items, status=status, today=today,
         total_owed=total_owed, total_outstanding=total_outstanding,
-        total_paid=total_paid, creditors=creditors, active_creditors=active_creditors,
+        total_paid=total_paid_amt, creditors=creditors, active_creditors=active_creditors,
     )
 
 
@@ -863,21 +865,19 @@ def creditors_page():
 @login_required
 def export_credits_xlsx():
     status = request.args.get("status", "all")
-    q = Credit.query
-    if status == "outstanding":
-        q = q.filter_by(paid=False)
-    elif status == "paid":
-        q = q.filter_by(paid=True)
-    items = q.order_by(Credit.credit_date.desc(), Credit.id.desc()).all()
+    items = Credit.query.order_by(Credit.credit_date.desc(), Credit.id.desc()).all()
+    if status in ("outstanding", "partial", "paid"):
+        items = [c for c in items if c.status == status]
+    status_labels = {"outstanding": "Outstanding", "partial": "Partially paid", "paid": "Paid"}
     rows = [
         [c.credit_date.isoformat(), c.creditor.name, float(c.amount), c.note or "",
-         "Paid" if c.paid else "Outstanding",
-         c.paid_date.isoformat() if c.paid_date else ""]
+         status_labels[c.status], c.total_paid, c.outstanding_amount]
         for c in items
     ]
-    rows.append(["", "Total", sum(float(c.amount) for c in items), "", "", ""])
+    rows.append(["", "Total", sum(float(c.amount) for c in items), "", "",
+                 sum(c.total_paid for c in items), sum(c.outstanding_amount for c in items)])
     return build_xlsx(
-        [("Credits", ["Date", "Creditor", "Amount", "Note", "Status", "Paid on"], rows)],
+        [("Credits", ["Date", "Creditor", "Amount", "Note", "Status", "Paid so far", "Outstanding"], rows)],
         f"credits_{status}.xlsx",
     )
 
@@ -965,25 +965,33 @@ def edit_credit(credit_id):
     return redirect(url_for("creditors_page"))
 
 
-@app.route("/credits/<int:credit_id>/pay", methods=["POST"])
+@app.route("/credits/<int:credit_id>/payments/add", methods=["POST"])
 @editor_required
-def pay_credit(credit_id):
+def add_credit_payment(credit_id):
     cr = Credit.query.get_or_404(credit_id)
-    cr.paid = True
-    cr.paid_date = _parse_date(request.form.get("paid_date"), default=date.today())
+    amount = request.form.get("amount", "0").strip() or "0"
+    amount = float(amount)
+    if amount <= 0:
+        flash("Payment amount must be greater than zero.", "danger")
+        return redirect(url_for("creditors_page"))
+    if amount > cr.outstanding_amount + 0.01:
+        flash(f"That's more than the ${cr.outstanding_amount:.2f} still outstanding on this credit.", "danger")
+        return redirect(url_for("creditors_page"))
+    d = _parse_date(request.form.get("paid_date"), default=date.today())
+    note = request.form.get("note", "").strip()
+    db.session.add(CreditPayment(credit_id=cr.id, amount=amount, paid_date=d, note=note))
     db.session.commit()
-    flash(f"Marked ${float(cr.amount):.2f} owed to {cr.creditor.name} as paid.", "success")
+    flash(f"Recorded ${amount:.2f} paid to {cr.creditor.name}.", "success")
     return redirect(url_for("creditors_page"))
 
 
-@app.route("/credits/<int:credit_id>/unpay", methods=["POST"])
+@app.route("/credits/payments/<int:payment_id>/delete", methods=["POST"])
 @editor_required
-def unpay_credit(credit_id):
-    cr = Credit.query.get_or_404(credit_id)
-    cr.paid = False
-    cr.paid_date = None
+def delete_credit_payment(payment_id):
+    p = CreditPayment.query.get_or_404(payment_id)
+    db.session.delete(p)
     db.session.commit()
-    flash("Credit entry marked as outstanding again.", "success")
+    flash("Payment instalment removed.", "success")
     return redirect(url_for("creditors_page"))
 
 

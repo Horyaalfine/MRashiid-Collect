@@ -227,9 +227,15 @@ class Depositor(db.Model):
 class Deposit(db.Model):
     """A short-term, interest-free deposit (loan) a depositor gives to the
     collection — e.g. to cover a temporary cash shortfall — to be repaid later
-    at the same amount. Tracked separately from monthly contributions, and
-    kept out of the Dashboard/reports' collected-expenses-net figures, since
-    it's a liability (money owed back) rather than income."""
+    at the same amount, optionally in instalments. Tracked separately from
+    monthly contributions, and kept out of the Dashboard/reports'
+    collected-expenses-net figures, since it's a liability (money owed back)
+    rather than income.
+
+    Note: the legacy `repaid`/`repaid_date` columns below are no longer used —
+    repayment status is now computed from the `repayments` instalments instead,
+    which support partial repayment. The columns are kept (always False/None
+    going forward) purely so existing database rows don't need a migration."""
     __tablename__ = "deposits"
 
     id = db.Column(db.Integer, primary_key=True)
@@ -237,8 +243,42 @@ class Deposit(db.Model):
     amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
     deposit_date = db.Column(db.Date, nullable=False, default=date.today)
     note = db.Column(db.String(255))
-    repaid = db.Column(db.Boolean, default=False, nullable=False)
-    repaid_date = db.Column(db.Date)
+    repaid = db.Column(db.Boolean, default=False, nullable=False)  # legacy, unused
+    repaid_date = db.Column(db.Date)  # legacy, unused
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    repayments = db.relationship(
+        "DepositRepayment", backref="deposit", cascade="all, delete-orphan",
+        lazy="dynamic", order_by="DepositRepayment.paid_date",
+    )
+
+    @property
+    def total_repaid(self):
+        return sum(float(r.amount) for r in self.repayments)
+
+    @property
+    def outstanding_amount(self):
+        return round(float(self.amount) - self.total_repaid, 2)
+
+    @property
+    def status(self):
+        if self.outstanding_amount <= 0.0001:
+            return "repaid"
+        if self.total_repaid > 0:
+            return "partial"
+        return "outstanding"
+
+
+class DepositRepayment(db.Model):
+    """One instalment paid back against a Deposit. A deposit can have several
+    of these until its outstanding_amount reaches zero."""
+    __tablename__ = "deposit_repayments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    deposit_id = db.Column(db.Integer, db.ForeignKey("deposits.id"), nullable=False)
+    amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    paid_date = db.Column(db.Date, nullable=False, default=date.today)
+    note = db.Column(db.String(255))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
@@ -260,9 +300,15 @@ class Creditor(db.Model):
 
 class Credit(db.Model):
     """An amount owed to a creditor — e.g. money they paid out or goods/services
-    supplied on credit — to be paid back later at the same amount (no interest).
-    Tracked separately from the Dashboard/reports' collected-expenses-net figures,
-    since it's a liability (money the collection owes), not an expense until paid."""
+    supplied on credit — to be paid back later at the same amount (no interest),
+    optionally in instalments. Tracked separately from the Dashboard/reports'
+    collected-expenses-net figures, since it's a liability (money the collection
+    owes), not an expense until paid.
+
+    Note: the legacy `paid`/`paid_date` columns below are no longer used — paid
+    status is now computed from the `payments` instalments instead, which
+    support partial payment. The columns are kept (always False/None going
+    forward) purely so existing database rows don't need a migration."""
     __tablename__ = "credits"
 
     id = db.Column(db.Integer, primary_key=True)
@@ -270,8 +316,42 @@ class Credit(db.Model):
     amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
     credit_date = db.Column(db.Date, nullable=False, default=date.today)
     note = db.Column(db.String(255))
-    paid = db.Column(db.Boolean, default=False, nullable=False)
-    paid_date = db.Column(db.Date)
+    paid = db.Column(db.Boolean, default=False, nullable=False)  # legacy, unused
+    paid_date = db.Column(db.Date)  # legacy, unused
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    payments = db.relationship(
+        "CreditPayment", backref="credit", cascade="all, delete-orphan",
+        lazy="dynamic", order_by="CreditPayment.paid_date",
+    )
+
+    @property
+    def total_paid(self):
+        return sum(float(p.amount) for p in self.payments)
+
+    @property
+    def outstanding_amount(self):
+        return round(float(self.amount) - self.total_paid, 2)
+
+    @property
+    def status(self):
+        if self.outstanding_amount <= 0.0001:
+            return "paid"
+        if self.total_paid > 0:
+            return "partial"
+        return "outstanding"
+
+
+class CreditPayment(db.Model):
+    """One instalment paid against a Credit. A credit can have several of
+    these until its outstanding_amount reaches zero."""
+    __tablename__ = "credit_payments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    credit_id = db.Column(db.Integer, db.ForeignKey("credits.id"), nullable=False)
+    amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    paid_date = db.Column(db.Date, nullable=False, default=date.today)
+    note = db.Column(db.String(255))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 

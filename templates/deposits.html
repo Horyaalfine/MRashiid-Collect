@@ -7,7 +7,8 @@
     <select name="status" class="form-select form-select-sm" onchange="this.form.submit()">
       <option value="all" {{ 'selected' if status == 'all' }}>All</option>
       <option value="outstanding" {{ 'selected' if status == 'outstanding' }}>Outstanding only</option>
-      <option value="repaid" {{ 'selected' if status == 'repaid' }}>Repaid only</option>
+      <option value="partial" {{ 'selected' if status == 'partial' }}>Partially repaid only</option>
+      <option value="repaid" {{ 'selected' if status == 'repaid' }}>Fully repaid only</option>
     </select>
     <button class="btn btn-sm btn-outline-secondary" type="button" onclick="window.print()"><i class="bi bi-printer"></i></button>
     <a class="btn btn-sm btn-outline-success" href="{{ url_for('export_deposits_xlsx', status=status) }}"><i class="bi bi-file-earmark-excel"></i> Excel</a>
@@ -144,12 +145,12 @@
 
 <div class="card">
   <div class="card-header d-flex justify-content-between">
-    <span>{{ {'all': 'All deposits', 'outstanding': 'Outstanding deposits', 'repaid': 'Repaid deposits'}[status] }}</span>
+    <span>{{ {'all': 'All deposits', 'outstanding': 'Outstanding deposits', 'partial': 'Partially repaid deposits', 'repaid': 'Fully repaid deposits'}[status] }}</span>
     <span class="fw-semibold">Total: ${{ "%.2f"|format(items|sum(attribute="amount")) }}</span>
   </div>
   <div class="table-responsive">
     <table class="table table-sm mb-0 align-middle">
-      <thead><tr><th>Date</th><th>Depositor</th><th class="text-end">Amount</th><th>Note</th><th class="text-center">Status</th><th></th></tr></thead>
+      <thead><tr><th>Date</th><th>Depositor</th><th class="text-end">Amount</th><th>Note</th><th class="text-end">Repaid</th><th class="text-end">Outstanding</th><th class="text-center">Status</th><th></th></tr></thead>
       <tbody>
         {% for d in items %}
         <tr>
@@ -157,9 +158,13 @@
           <td>{{ d.depositor.name }}</td>
           <td class="text-end">${{ "%.2f"|format(d.amount) }}</td>
           <td>{{ d.note or '—' }}</td>
+          <td class="text-end">${{ "%.2f"|format(d.total_repaid) }}</td>
+          <td class="text-end">${{ "%.2f"|format(d.outstanding_amount) }}</td>
           <td class="text-center">
-            {% if d.repaid %}
-              <span class="badge bg-success">Repaid {{ d.repaid_date.strftime('%d %b %Y') if d.repaid_date else '' }}</span>
+            {% if d.status == 'repaid' %}
+              <span class="badge bg-success">Repaid in full</span>
+            {% elif d.status == 'partial' %}
+              <span class="badge bg-info text-dark">Partial</span>
             {% else %}
               <span class="badge bg-warning text-dark">Outstanding</span>
             {% endif %}
@@ -167,18 +172,9 @@
           <td class="text-end no-print">
             {% if current_user.can_edit %}
             <div class="d-flex gap-1 justify-content-end">
-              {% if d.repaid %}
-              <form method="post" action="{{ url_for('unrepay_deposit', deposit_id=d.id) }}">
-                <button class="btn btn-sm btn-outline-secondary" title="Mark as outstanding again">Undo</button>
-              </form>
-              {% else %}
-              <form method="post" action="{{ url_for('repay_deposit', deposit_id=d.id) }}" class="d-flex gap-1">
-                <input type="date" name="repaid_date" class="form-control form-control-sm" value="{{ today.isoformat() }}" style="max-width:9.5rem">
-                <button class="btn btn-sm btn-success" title="Mark repaid"><i class="bi bi-check-lg"></i></button>
-              </form>
-              {% endif %}
+              <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#repay-dep-{{ d.id }}" title="Repayments / instalments"><i class="bi bi-cash"></i></button>
               <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#edit-dep-{{ d.id }}"><i class="bi bi-pencil"></i></button>
-              <form method="post" action="{{ url_for('delete_deposit', deposit_id=d.id) }}" onsubmit="return confirm('Delete this deposit entry?');">
+              <form method="post" action="{{ url_for('delete_deposit', deposit_id=d.id) }}" onsubmit="return confirm('Delete this deposit entry and all its repayment instalments?');">
                 <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
               </form>
             </div>
@@ -186,8 +182,54 @@
           </td>
         </tr>
         {% if current_user.can_edit %}
+        <tr class="collapse no-print" id="repay-dep-{{ d.id }}">
+          <td colspan="8">
+            <div class="p-2 bg-light rounded">
+              {% if d.repayments.count() %}
+              <table class="table table-sm mb-2">
+                <thead><tr><th>Date</th><th class="text-end">Amount</th><th>Note</th><th></th></tr></thead>
+                <tbody>
+                  {% for r in d.repayments %}
+                  <tr>
+                    <td>{{ r.paid_date.strftime('%d %b %Y') }}</td>
+                    <td class="text-end">${{ "%.2f"|format(r.amount) }}</td>
+                    <td>{{ r.note or '—' }}</td>
+                    <td class="text-end">
+                      <form method="post" action="{{ url_for('delete_deposit_repayment', repayment_id=r.id) }}" onsubmit="return confirm('Remove this repayment instalment?');">
+                        <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+                      </form>
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+              {% endif %}
+              {% if d.outstanding_amount > 0.0001 %}
+              <form method="post" action="{{ url_for('add_deposit_repayment', deposit_id=d.id) }}" class="row g-2 align-items-end">
+                <div class="col-6 col-md-3">
+                  <label class="form-label small mb-0">Date</label>
+                  <input type="date" name="paid_date" class="form-control form-control-sm" value="{{ today.isoformat() }}" required>
+                </div>
+                <div class="col-6 col-md-3">
+                  <label class="form-label small mb-0">Amount $ (up to {{ "%.2f"|format(d.outstanding_amount) }})</label>
+                  <input type="number" step="0.01" min="0.01" max="{{ d.outstanding_amount }}" name="amount" class="form-control form-control-sm" required>
+                </div>
+                <div class="col-12 col-md-4">
+                  <label class="form-label small mb-0">Note</label>
+                  <input type="text" name="note" class="form-control form-control-sm" placeholder="Optional">
+                </div>
+                <div class="col-12 col-md-2">
+                  <button class="btn btn-sm btn-success w-100" type="submit">Record instalment</button>
+                </div>
+              </form>
+              {% else %}
+              <p class="text-muted small mb-0">Fully repaid — nothing more owed.</p>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
         <tr class="collapse no-print" id="edit-dep-{{ d.id }}">
-          <td colspan="6">
+          <td colspan="8">
             <form method="post" action="{{ url_for('edit_deposit', deposit_id=d.id) }}" class="row g-2">
               <div class="col-12 col-md-3">
                 <select name="depositor_id" class="form-select form-select-sm">
@@ -213,7 +255,7 @@
         </tr>
         {% endif %}
         {% else %}
-        <tr><td colspan="6" class="text-center text-muted py-4">No deposits recorded.</td></tr>
+        <tr><td colspan="8" class="text-center text-muted py-4">No deposits recorded.</td></tr>
         {% endfor %}
       </tbody>
     </table>
