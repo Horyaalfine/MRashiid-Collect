@@ -22,21 +22,32 @@
         <li class="nav-item"><a class="nav-link" href="{{ url_for('payments') }}"><i class="bi bi-check2-square"></i> Mark Paid</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('contributors') }}"><i class="bi bi-person-lines-fill"></i> Contributors</a></li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('expenses') }}"><i class="bi bi-receipt"></i> Expenses</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('reports') }}"><i class="bi bi-bar-chart-line"></i> Reports</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('contributor_report') }}"><i class="bi bi-people"></i> Contributor Report</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('income_expense_report') }}"><i class="bi bi-graph-up-arrow"></i> Income/Expense</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('balance_report') }}"><i class="bi bi-wallet2"></i> Balance</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('cash_account') }}"><i class="bi bi-journal-text"></i> Cash Account</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('deposits') }}"><i class="bi bi-piggy-bank"></i> Deposit Account</a></li>
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('creditors_page') }}"><i class="bi bi-cash-coin"></i> Loan Account</a></li>
+        <li class="nav-item dropdown">
+          <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown"><i class="bi bi-bar-chart-line"></i> Reports</a>
+          <ul class="dropdown-menu">
+            <li><a class="dropdown-item" href="{{ url_for('reports') }}"><i class="bi bi-bar-chart-line"></i> Reports overview</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('contributor_report') }}"><i class="bi bi-people"></i> Contributor Report</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('income_expense_report') }}"><i class="bi bi-graph-up-arrow"></i> Income/Expense</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('balance_report') }}"><i class="bi bi-wallet2"></i> Balance</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('cash_account') }}"><i class="bi bi-journal-text"></i> Cash Account</a></li>
+          </ul>
+        </li>
+        <li class="nav-item dropdown">
+          <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown"><i class="bi bi-bank"></i> Accounts</a>
+          <ul class="dropdown-menu">
+            <li><a class="dropdown-item" href="{{ url_for('deposits') }}"><i class="bi bi-piggy-bank"></i> Deposit Account</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('creditors_page') }}"><i class="bi bi-cash-coin"></i> Loan Account</a></li>
+          </ul>
+        </li>
         <li class="nav-item"><a class="nav-link" href="{{ url_for('bajaj_dashboard') }}"><i class="bi bi-truck-front"></i> Bajaj</a></li>
-        {% if current_user.is_admin %}
-        <li class="nav-item"><a class="nav-link" href="{{ url_for('users') }}"><i class="bi bi-person-badge"></i> Users</a></li>
-        {% endif %}
         <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown"><i class="bi bi-person-circle"></i> {{ current_user.username }}</a>
           <ul class="dropdown-menu dropdown-menu-end">
             <li><span class="dropdown-item-text small text-muted">Role: {{ current_user.role }}</span></li>
+            {% if current_user.is_admin %}
+            <li><a class="dropdown-item" href="{{ url_for('users') }}"><i class="bi bi-person-badge"></i> Manage users</a></li>
+            <li><hr class="dropdown-divider"></li>
+            {% endif %}
             <li><a class="dropdown-item" href="{{ url_for('change_password') }}"><i class="bi bi-key"></i> Change password</a></li>
             <li><a class="dropdown-item" href="{{ url_for('logout') }}"><i class="bi bi-box-arrow-right"></i> Logout</a></li>
           </ul>
