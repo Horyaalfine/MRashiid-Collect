@@ -44,7 +44,7 @@
   <div class="card-header">Month by month — {{ months[fm-1][1] }} {{ fy }} to {{ months[tm-1][1] }} {{ ty }}</div>
   <div class="table-responsive">
     <table class="table table-sm mb-0 align-middle">
-      <thead><tr><th>Period</th><th class="text-end">Income</th><th class="text-end">Expenses</th><th class="text-end">Assets bought</th><th class="text-end">Net</th></tr></thead>
+      <thead><tr><th>Period</th><th class="text-end">Income</th><th class="text-end">Expenses</th><th class="text-end">Assets bought</th><th class="text-end">Net</th><th class="text-end">Running balance</th></tr></thead>
       <tbody>
         {% for r in rows %}
         <tr>
@@ -53,9 +53,10 @@
           <td class="text-end">${{ "%.2f"|format(r.expenses) }}</td>
           <td class="text-end">${{ "%.2f"|format(r.assets) }}</td>
           <td class="text-end fw-semibold {{ 'text-danger' if r.net < 0 }}">${{ "%.2f"|format(r.net) }}</td>
+          <td class="text-end {{ 'text-danger' if r.running_balance < 0 }}">${{ "%.2f"|format(r.running_balance) }}</td>
         </tr>
         {% else %}
-        <tr><td colspan="5" class="text-center text-muted py-3">No activity in this range.</td></tr>
+        <tr><td colspan="6" class="text-center text-muted py-3">No activity in this range.</td></tr>
         {% endfor %}
       </tbody>
       <tfoot>
@@ -64,6 +65,7 @@
           <td class="text-end">${{ "%.2f"|format(total_income) }}</td>
           <td class="text-end">${{ "%.2f"|format(total_expenses) }}</td>
           <td class="text-end">${{ "%.2f"|format(total_assets) }}</td>
+          <td class="text-end {{ 'text-danger' if total_net < 0 }}">${{ "%.2f"|format(total_net) }}</td>
           <td class="text-end {{ 'text-danger' if total_net < 0 }}">${{ "%.2f"|format(total_net) }}</td>
         </tr>
       </tfoot>

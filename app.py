@@ -893,6 +893,13 @@ def compute_income_expense_report(fy, fm, ty, tm):
         })
         k += 1
 
+    # Running balance within the selected range, so it's clear how each month
+    # builds toward the total — not just a jump between the last row and Total.
+    running = 0.0
+    for r in rows:
+        running += r["net"]
+        r["running_balance"] = running
+
     total_income = sum(r["income"] for r in rows)
     total_expenses = sum(r["expenses"] for r in rows)
     total_assets = sum(r["assets"] for r in rows)
@@ -929,12 +936,13 @@ def export_income_expense_report_xlsx():
     fy, fm, ty, tm = _clamp_period(fy, fm, ty, tm)
     ctx = compute_income_expense_report(fy, fm, ty, tm)
 
-    rows = [[r["period"], r["income"], r["expenses"], r["assets"], r["net"]] for r in ctx["rows"]]
-    rows.append(["Total", ctx["total_income"], ctx["total_expenses"], ctx["total_assets"], ctx["total_net"]])
+    rows = [[r["period"], r["income"], r["expenses"], r["assets"], r["net"], r["running_balance"]]
+            for r in ctx["rows"]]
+    rows.append(["Total", ctx["total_income"], ctx["total_expenses"], ctx["total_assets"], ctx["total_net"], ""])
 
     suffix = f"{MONTH_NAMES[fm-1]}_{fy}_to_{MONTH_NAMES[tm-1]}_{ty}"
     return build_xlsx(
-        [("Income Expense Asset", ["Period", "Income", "Expenses", "Assets bought", "Net"], rows)],
+        [("Income Expense Asset", ["Period", "Income", "Expenses", "Assets bought", "Net", "Running balance"], rows)],
         f"income_expense_report_{suffix}.xlsx",
     )
 
