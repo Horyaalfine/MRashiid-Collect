@@ -1574,6 +1574,7 @@ with app.app_context():
     fix_legacy_joined_dates()
     backfill_rate_history()
     seed_admin_if_empty()
+    print(f"DIAG5 deposit count={Deposit.query.count()}", flush=True)
 
 
 if __name__ == "__main__":
