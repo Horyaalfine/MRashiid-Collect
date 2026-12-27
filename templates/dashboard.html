@@ -58,11 +58,11 @@
     </div>
   </div>
   <div class="col">
-    <div class="card stat-card {{ 'text-bg-dark' if balance >= 0 else 'text-bg-danger' }} h-100">
+    <div class="card stat-card {{ 'text-bg-dark' if cash_balance >= 0 else 'text-bg-danger' }} h-100">
       <div class="card-body p-2 p-md-3">
-        <div class="small opacity-75">{{ year }} net</div>
-        <div class="fs-5 fw-bold">${{ "%.2f"|format(balance) }}</div>
-        <div class="small opacity-75">collected − expenses − assets</div>
+        <div class="small opacity-75">Cash balance (end of {{ year }})</div>
+        <div class="fs-5 fw-bold">${{ "%.2f"|format(cash_balance) }}</div>
+        <div class="small opacity-75">same as the Cash Account</div>
       </div>
     </div>
   </div>

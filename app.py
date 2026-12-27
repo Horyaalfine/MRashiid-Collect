@@ -316,15 +316,13 @@ def dashboard():
     year_expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
         .filter(extract("year", Expense.date) == year).scalar() or 0
 
-    # Net for the selected year only (matches the "{{year}} collected" /
-    # "{{year}} expenses" cards right above it exactly — no hidden carry-over
-    # from earlier years, which would make the numbers on this page not add
-    # up to each other). The running, cumulative cash position across years
-    # lives on the dedicated Balance report instead, where it's broken out
-    # year by year and explained.
     year_assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)) \
         .filter(extract("year", FixedAsset.purchase_date) == year).scalar() or 0
-    balance = float(year_collected) - float(year_expenses) - float(year_assets)
+
+    # The real cash-in-hand figure, not just this year's collected-expenses-assets —
+    # it's the exact same number the Cash Account shows as its closing balance for
+    # `year` (same ledger, same function), so the two pages can never disagree.
+    cash_balance = cash_balance_as_of_year_end(year)
 
     recent_expenses = Expense.query.order_by(Expense.date.desc(), Expense.id.desc()).limit(5).all()
 
@@ -335,7 +333,8 @@ def dashboard():
         today_year=today.year, today_month=today.month,
         expected_total=expected_total, collected_total=collected_total,
         year_expected=float(year_expected), year_collected=float(year_collected),
-        year_expenses=float(year_expenses), year_assets=float(year_assets), balance=balance,
+        year_expenses=float(year_expenses), year_assets=float(year_assets),
+        cash_balance=cash_balance,
         recent_expenses=recent_expenses,
         contributor_count=len(contributors),
     )
@@ -1290,27 +1289,20 @@ def export_income_expense_report_xlsx():
 
 
 def compute_balance_report():
-    """Group cash position: money collected from contributors vs. money spent on
-    group expenses, year by year, with a running balance (cash in hand)."""
-    years = db.session.query(Payment.year).distinct().all()
-    years = sorted(set([y for (y,) in years]) | set(
-        y for (y,) in db.session.query(extract("year", Expense.date)).distinct().all() if y is not None
-    ) | set(
-        y for (y,) in db.session.query(extract("year", FixedAsset.purchase_date)).distinct().all() if y is not None
-    ))
-    if not years:
-        years = [date.today().year]
+    """The real cash position, year by year, with a running balance (cash in
+    hand) — built from the exact same _all_cash_txns() ledger as the Cash Account,
+    so this report's running balance for any year always matches that year's
+    closing balance on the Cash Account page exactly. This covers every real cash
+    movement: contributions collected, expenses, fixed-asset purchases, deposits
+    received/repaid, and loans given/repaid — not just contributions vs. expenses."""
+    txns = _all_cash_txns()
+    years = sorted({t["date"].year for t in txns}) or [date.today().year]
 
     rows = []
     running = 0.0
     for y in years:
-        collected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
-            .filter(Payment.year == y, Payment.paid.is_(True)).scalar() or 0
-        spent = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
-            .filter(extract("year", Expense.date) == y).scalar() or 0
-        assets_bought = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)) \
-            .filter(extract("year", FixedAsset.purchase_date) == y).scalar() or 0
-        collected, spent = float(collected), float(spent) + float(assets_bought)
+        collected = sum(t["amount"] for t in txns if t["date"].year == y and t["kind"] == "in")
+        spent = sum(t["amount"] for t in txns if t["date"].year == y and t["kind"] == "out")
         net = collected - spent
         running += net
         rows.append({"year": y, "in": collected, "out": spent, "net": net, "balance": running})
@@ -1347,14 +1339,18 @@ def _cash_account_years():
     return sorted(int(y) for y in years)
 
 
-def compute_cash_account(year):
-    """A running cash-book ledger: every actual money-in (payment received, deposit
-    received, loan repaid back to us) and money-out (expense, fixed-asset purchase,
-    deposit repayment, loan given out) transaction, by its date, in order, with a
-    running balance — plus the opening balance brought forward into `year`. A
-    fixed asset (e.g. the Bajaj) is bought with the group's cash, so its cost shows
-    here as a cash outflow even though it's also kept as an asset on record in the
-    Bajaj > Fixed Assets section.
+def _all_cash_txns():
+    """The single source of truth for every actual cash movement the collection has
+    ever had: money-in (payment received, deposit received, loan repaid back to us)
+    and money-out (expense, fixed-asset purchase, deposit repayment, loan given
+    out). Both compute_cash_account (the detailed, per-year ledger) and
+    compute_balance_report (the year-by-year running summary) build on this same
+    list, so the two pages can never disagree with each other — a figure is only
+    ever computed one way, in one place.
+
+    A fixed asset (e.g. the Bajaj) is bought with the group's cash, so its cost
+    counts here as a cash outflow even though it's also kept as an asset on record
+    in the Bajaj > Fixed Assets section.
 
     The Loan Account (Creditor/Credit/CreditPayment models internally, kept from
     before the rename) is the mirror image of a Deposit: a Deposit is cash THE
@@ -1362,55 +1358,47 @@ def compute_cash_account(year):
     on repayment. A loan is cash THE COLLECTION GIVES OUT and later gets back, so
     it's the reverse — cash out when the loan (Credit) is recorded, cash in when
     the borrower repays it (CreditPayment)."""
-    paid_payments = Payment.query.filter(Payment.paid.is_(True), Payment.paid_on.isnot(None)).all()
-    expenses = Expense.query.all()
-    assets = FixedAsset.query.all()
-    deposits = Deposit.query.all()
-    deposit_repayments = DepositRepayment.query.all()
-    loans = Credit.query.all()
-    loan_repayments = CreditPayment.query.all()
-
     txns = []
-    for p in paid_payments:
+    for p in Payment.query.filter(Payment.paid.is_(True), Payment.paid_on.isnot(None)).all():
         txns.append({
             "date": p.paid_on, "kind": "in",
             "description": f"{p.contributor.name} — contribution ({p.month_name} {p.year})",
             "amount": float(p.amount),
         })
-    for e in expenses:
+    for e in Expense.query.all():
         txns.append({
             "date": e.date, "kind": "out",
             "description": f"{e.description} ({e.category})" if e.category else e.description,
             "amount": float(e.amount),
         })
-    for a in assets:
+    for a in FixedAsset.query.all():
         txns.append({
             "date": a.purchase_date, "kind": "out",
             "description": f"Fixed asset purchase: {a.name}",
             "amount": float(a.cost),
         })
-    for d in deposits:
+    for d in Deposit.query.all():
         # Money actually handed over by the depositor — real cash in.
         txns.append({
             "date": d.deposit_date, "kind": "in",
             "description": f"{d.depositor.name} — deposit received",
             "amount": float(d.amount),
         })
-    for r in deposit_repayments:
+    for r in DepositRepayment.query.all():
         # Repaying a deposit instalment is real cash leaving the collection.
         txns.append({
             "date": r.paid_date, "kind": "out",
             "description": f"{r.deposit.depositor.name} — deposit repayment",
             "amount": float(r.amount),
         })
-    for ln in loans:
+    for ln in Credit.query.all():
         # Giving a loan out is real cash leaving the collection.
         txns.append({
             "date": ln.credit_date, "kind": "out",
             "description": f"{ln.creditor.name} — loan given",
             "amount": float(ln.amount),
         })
-    for cp in loan_repayments:
+    for cp in CreditPayment.query.all():
         # The borrower repaying an instalment is real cash coming back in.
         txns.append({
             "date": cp.paid_date, "kind": "in",
@@ -1418,6 +1406,14 @@ def compute_cash_account(year):
             "amount": float(cp.amount),
         })
     txns.sort(key=lambda t: (t["date"], 0 if t["kind"] == "in" else 1))
+    return txns
+
+
+def compute_cash_account(year):
+    """A running cash-book ledger for `year`: every _all_cash_txns() transaction
+    dated in `year`, in order, with a running balance — plus the opening balance
+    brought forward from every earlier transaction."""
+    txns = _all_cash_txns()
 
     opening_balance = 0.0
     running = 0.0
@@ -1443,6 +1439,13 @@ def compute_cash_account(year):
         "rows": rows, "opening_balance": opening_balance, "closing_balance": closing_balance,
         "total_in": total_in, "total_out": total_out,
     }
+
+
+def cash_balance_as_of_year_end(year):
+    """The real cash-in-hand figure at the end of `year` — the same number the
+    Cash Account page shows as its closing balance for that year. Used by the
+    Dashboard and the Balance report so every page quotes the identical figure."""
+    return compute_cash_account(year)["closing_balance"]
 
 
 @app.route("/reports/cash-account")
