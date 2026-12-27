@@ -1241,31 +1241,12 @@ def seed_admin_if_empty():
               f"You'll be asked to change it on first login.")
 
 
-def _one_time_fix_abdirizak_paid_dates():
-    """TEMPORARY, one-off data fix: Abdirizak's 12 monthly payments for 2026 were
-    each accidentally marked paid with the date set to 2025 instead of 2026
-    (same month, one year off). Correct just those exact rows."""
-    c = Contributor.query.filter_by(name="Abdirizak").first()
-    if not c:
-        return
-    fixed = []
-    for p in c.payments.filter_by(paid=True):
-        if p.paid_on and p.paid_on.year == p.year - 1 and p.paid_on.month == p.month:
-            old = p.paid_on
-            p.paid_on = date(p.year, p.month, p.paid_on.day)
-            fixed.append((p.month, old.isoformat(), p.paid_on.isoformat()))
-    if fixed:
-        db.session.commit()
-    print(f"==> FIX: corrected Abdirizak paid_on dates: {fixed}", flush=True)
-
-
 with app.app_context():
     db.create_all()
     seed_if_empty()
     fix_legacy_joined_dates()
     backfill_rate_history()
     seed_admin_if_empty()
-    _one_time_fix_abdirizak_paid_dates()
 
 
 if __name__ == "__main__":
