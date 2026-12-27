@@ -240,7 +240,20 @@ def ensure_payments_exist(year):
 
 
 def available_years():
+    """Every year selectable for Mark Paid / Dashboard / Reports — not just years
+    that already have a Payment row. A year with no rows yet simply has none
+    created until it's visited (ensure_payments_exist creates them lazily), so
+    without this a year nobody has opened yet (e.g. a contributor's actual start
+    year) could never be reached at all."""
     years = set(r[0] for r in db.session.query(Payment.year).distinct())
+    earliest_join = db.session.query(db.func.min(Contributor.joined_on)).scalar()
+    earliest_rate = db.session.query(db.func.min(ContributionRate.effective_from)).scalar()
+    candidates = [y for y in (
+        earliest_join.year if earliest_join else None,
+        earliest_rate.year if earliest_rate else None,
+    ) if y is not None]
+    start_year = min(candidates) if candidates else date.today().year
+    years.update(range(start_year, date.today().year + 1))
     years.add(date.today().year)
     return sorted(years, reverse=True)
 
