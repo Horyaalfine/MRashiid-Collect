@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Income/Expense Report — Monthly Collection{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2 no-print">
+  <h4 class="mb-0"><i class="bi bi-graph-up-arrow"></i> Income / Expense / Asset Report</h4>
+  <form class="d-flex flex-wrap gap-2 align-items-center" method="get">
+    <span class="small text-muted">From</span>
+    <select name="from_month" class="form-select form-select-sm" onchange="this.form.submit()">
+      {% for num, name in months %}
+      <option value="{{ num }}" {{ 'selected' if fm == num }}>{{ name }}</option>
+      {% endfor %}
+    </select>
+    <select name="from_year" class="form-select form-select-sm" onchange="this.form.submit()">
+      {% for y in years %}
+      <option value="{{ y }}" {{ 'selected' if y == fy }}>{{ y }}</option>
+      {% endfor %}
+    </select>
+    <span class="small text-muted">To</span>
+    <select name="to_month" class="form-select form-select-sm" onchange="this.form.submit()">
+      {% for num, name in months %}
+      <option value="{{ num }}" {{ 'selected' if tm == num }}>{{ name }}</option>
+      {% endfor %}
+    </select>
+    <select name="to_year" class="form-select form-select-sm" onchange="this.form.submit()">
+      {% for y in years %}
+      <option value="{{ y }}" {{ 'selected' if y == ty }}>{{ y }}</option>
+      {% endfor %}
+    </select>
+    <button class="btn btn-sm btn-outline-secondary" type="button" onclick="window.print()"><i class="bi bi-printer"></i></button>
+    <a class="btn btn-sm btn-outline-success" href="{{ url_for('export_income_expense_report_xlsx', from_year=fy, from_month=fm, to_year=ty, to_month=tm) }}"><i class="bi bi-file-earmark-excel"></i> Excel</a>
+  </form>
+</div>
+
+<div class="small text-muted mb-2">Showing {{ months[fm-1][1] }} {{ fy }} &rarr; {{ months[tm-1][1] }} {{ ty }}</div>
+
+<div class="row g-2 mb-3">
+  <div class="col-6 col-md-3"><div class="card stat-card text-bg-success h-100"><div class="card-body"><div class="small opacity-75">Income</div><div class="fs-5 fw-bold">${{ "%.2f"|format(total_income) }}</div></div></div></div>
+  <div class="col-6 col-md-3"><div class="card stat-card text-bg-warning h-100"><div class="card-body"><div class="small opacity-75">Expenses</div><div class="fs-5 fw-bold">${{ "%.2f"|format(total_expenses) }}</div></div></div></div>
+  <div class="col-6 col-md-3"><div class="card stat-card text-bg-secondary h-100"><div class="card-body"><div class="small opacity-75">Assets bought</div><div class="fs-5 fw-bold">${{ "%.2f"|format(total_assets) }}</div></div></div></div>
+  <div class="col-6 col-md-3"><div class="card stat-card {{ 'text-bg-dark' if total_net >= 0 else 'text-bg-danger' }} h-100"><div class="card-body"><div class="small opacity-75">Net</div><div class="fs-5 fw-bold">${{ "%.2f"|format(total_net) }}</div></div></div></div>
+</div>
+
+<div class="card">
+  <div class="card-header">Month by month — {{ months[fm-1][1] }} {{ fy }} to {{ months[tm-1][1] }} {{ ty }}</div>
+  <div class="table-responsive">
+    <table class="table table-sm mb-0 align-middle">
+      <thead><tr><th>Period</th><th class="text-end">Income</th><th class="text-end">Expenses</th><th class="text-end">Assets bought</th><th class="text-end">Net</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>{{ r.period }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.income) }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.expenses) }}</td>
+          <td class="text-end">${{ "%.2f"|format(r.assets) }}</td>
+          <td class="text-end fw-semibold {{ 'text-danger' if r.net < 0 }}">${{ "%.2f"|format(r.net) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="text-center text-muted py-3">No activity in this range.</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr class="fw-semibold table-light">
+          <td>Total</td>
+          <td class="text-end">${{ "%.2f"|format(total_income) }}</td>
+          <td class="text-end">${{ "%.2f"|format(total_expenses) }}</td>
+          <td class="text-end">${{ "%.2f"|format(total_assets) }}</td>
+          <td class="text-end {{ 'text-danger' if total_net < 0 }}">${{ "%.2f"|format(total_net) }}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</div>
+{% endblock %}

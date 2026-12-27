@@ -866,6 +866,79 @@ def export_contributor_report_xlsx():
     )
 
 
+def compute_income_expense_report(fy, fm, ty, tm):
+    """Income (collected) vs. expenses vs. fixed-asset purchases, month by month,
+    across an arbitrary from/to range, with totals and a net figure."""
+    for y in range(fy, ty + 1):
+        ensure_payments_exist(y)
+    start_key = fy * 12 + fm
+    end_key = ty * 12 + tm
+
+    rows = []
+    k = start_key
+    while k <= end_key:
+        y, m = divmod(k - 1, 12)
+        m += 1
+        income = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
+            .filter(Payment.year == y, Payment.month == m, Payment.paid.is_(True)).scalar() or 0
+        expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
+            .filter(extract("year", Expense.date) == y, extract("month", Expense.date) == m).scalar() or 0
+        assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)) \
+            .filter(extract("year", FixedAsset.purchase_date) == y, extract("month", FixedAsset.purchase_date) == m).scalar() or 0
+        income, expenses, assets = float(income), float(expenses), float(assets)
+        rows.append({
+            "period": f"{MONTH_NAMES[m - 1]} {y}", "year": y, "month": m,
+            "income": income, "expenses": expenses, "assets": assets,
+            "net": income - expenses - assets,
+        })
+        k += 1
+
+    total_income = sum(r["income"] for r in rows)
+    total_expenses = sum(r["expenses"] for r in rows)
+    total_assets = sum(r["assets"] for r in rows)
+    return {
+        "rows": rows, "total_income": total_income, "total_expenses": total_expenses,
+        "total_assets": total_assets, "total_net": total_income - total_expenses - total_assets,
+    }
+
+
+@app.route("/reports/income-expense")
+@login_required
+def income_expense_report():
+    today = date.today()
+    fy = request.args.get("from_year", today.year, type=int)
+    fm = request.args.get("from_month", 1, type=int)
+    ty = request.args.get("to_year", today.year, type=int)
+    tm = request.args.get("to_month", today.month, type=int)
+    fy, fm, ty, tm = _clamp_period(fy, fm, ty, tm)
+    ctx = compute_income_expense_report(fy, fm, ty, tm)
+    return render_template(
+        "income_expense_report.html", fy=fy, fm=fm, ty=ty, tm=tm,
+        years=available_years(), months=list(enumerate(MONTH_NAMES, start=1)), **ctx
+    )
+
+
+@app.route("/reports/income-expense/export.xlsx")
+@login_required
+def export_income_expense_report_xlsx():
+    today = date.today()
+    fy = request.args.get("from_year", today.year, type=int)
+    fm = request.args.get("from_month", 1, type=int)
+    ty = request.args.get("to_year", today.year, type=int)
+    tm = request.args.get("to_month", today.month, type=int)
+    fy, fm, ty, tm = _clamp_period(fy, fm, ty, tm)
+    ctx = compute_income_expense_report(fy, fm, ty, tm)
+
+    rows = [[r["period"], r["income"], r["expenses"], r["assets"], r["net"]] for r in ctx["rows"]]
+    rows.append(["Total", ctx["total_income"], ctx["total_expenses"], ctx["total_assets"], ctx["total_net"]])
+
+    suffix = f"{MONTH_NAMES[fm-1]}_{fy}_to_{MONTH_NAMES[tm-1]}_{ty}"
+    return build_xlsx(
+        [("Income Expense Asset", ["Period", "Income", "Expenses", "Assets bought", "Net"], rows)],
+        f"income_expense_report_{suffix}.xlsx",
+    )
+
+
 def compute_balance_report():
     """Group cash position: money collected from contributors vs. money spent on
     group expenses, year by year, with a running balance (cash in hand)."""
