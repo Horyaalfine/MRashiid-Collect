@@ -1248,6 +1248,16 @@ with app.app_context():
     backfill_rate_history()
     seed_admin_if_empty()
 
+    # TEMPORARY diagnostic — remove after checking the dashboard year-filter report
+    _years = sorted(set(r[0] for r in db.session.query(Payment.year).distinct()))
+    _count = Payment.query.count()
+    _paid_years = sorted(set(
+        r[0].year for r in db.session.query(Payment.paid_on).filter(Payment.paid.is_(True), Payment.paid_on.isnot(None)).distinct()
+    ))
+    print(f"==> DIAG: Payment.year distinct values = {_years}", flush=True)
+    print(f"==> DIAG: total Payment rows = {_count}", flush=True)
+    print(f"==> DIAG: paid_on years (actual payment dates) = {_paid_years}", flush=True)
+
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
