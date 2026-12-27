@@ -315,11 +315,17 @@ def dashboard():
     year_expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
         .filter(extract("year", Expense.date) == year).scalar() or 0
 
-    all_time_collected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
-        .filter(Payment.paid.is_(True)).scalar() or 0
-    all_time_expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)).scalar() or 0
-    all_time_assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)).scalar() or 0
-    balance = float(all_time_collected) - float(all_time_expenses) - float(all_time_assets)
+    # Cash position as of the END of the selected year (cumulative through that
+    # year, not just that year's own in/out) — so it reflects the year picked,
+    # the same way the year-scoped cards above it do, while still being the
+    # actual running cash balance rather than an isolated yearly net.
+    cum_collected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
+        .filter(Payment.paid.is_(True), Payment.year <= year).scalar() or 0
+    cum_expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
+        .filter(extract("year", Expense.date) <= year).scalar() or 0
+    cum_assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)) \
+        .filter(extract("year", FixedAsset.purchase_date) <= year).scalar() or 0
+    balance = float(cum_collected) - float(cum_expenses) - float(cum_assets)
 
     recent_expenses = Expense.query.order_by(Expense.date.desc(), Expense.id.desc()).limit(5).all()
 
