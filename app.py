@@ -1375,6 +1375,24 @@ with app.app_context():
     backfill_rate_history()
     seed_admin_if_empty()
 
+    # TEMPORARY diagnostic — explain the $3000 - $1996 != $404 dashboard gap
+    _y2026_collected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
+        .filter(Payment.paid.is_(True), Payment.year == 2026).scalar() or 0
+    _y2026_expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
+        .filter(extract("year", Expense.date) == 2026).scalar() or 0
+    _y2026_assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)) \
+        .filter(extract("year", FixedAsset.purchase_date) == 2026).scalar() or 0
+    _pre2026_collected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
+        .filter(Payment.paid.is_(True), Payment.year < 2026).scalar() or 0
+    _pre2026_expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
+        .filter(extract("year", Expense.date) < 2026).scalar() or 0
+    _pre2026_assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)) \
+        .filter(extract("year", FixedAsset.purchase_date) < 2026).scalar() or 0
+    _assets_list = [(a.name, a.cost, a.purchase_date.isoformat()) for a in FixedAsset.query.all()]
+    print(f"==> DIAG2: 2026 collected={_y2026_collected} expenses={_y2026_expenses} assets={_y2026_assets}", flush=True)
+    print(f"==> DIAG2: pre-2026 collected={_pre2026_collected} expenses={_pre2026_expenses} assets={_pre2026_assets}", flush=True)
+    print(f"==> DIAG2: all fixed assets = {_assets_list}", flush=True)
+
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
