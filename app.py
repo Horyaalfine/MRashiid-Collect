@@ -305,7 +305,8 @@ def dashboard():
     all_time_collected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
         .filter(Payment.paid.is_(True)).scalar() or 0
     all_time_expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)).scalar() or 0
-    balance = float(all_time_collected) - float(all_time_expenses)
+    all_time_assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)).scalar() or 0
+    balance = float(all_time_collected) - float(all_time_expenses) - float(all_time_assets)
 
     recent_expenses = Expense.query.order_by(Expense.date.desc(), Expense.id.desc()).limit(5).all()
 
@@ -618,6 +619,25 @@ def add_expense():
     return redirect(url_for("expenses"))
 
 
+@app.route("/expenses/<int:expense_id>/edit", methods=["POST"])
+@editor_required
+def edit_expense(expense_id):
+    e = Expense.query.get_or_404(expense_id)
+    description = request.form.get("description", "").strip()
+    if not description:
+        flash("Description is required.", "danger")
+        return redirect(url_for("expenses"))
+    e.date = _parse_date(request.form.get("date"), default=e.date)
+    e.description = description
+    e.category = request.form.get("category", "").strip() or e.category
+    amount = request.form.get("amount", "").strip()
+    if amount:
+        e.amount = float(amount)
+    db.session.commit()
+    flash("Expense updated.", "success")
+    return redirect(url_for("expenses"))
+
+
 @app.route("/expenses/<int:expense_id>/delete", methods=["POST"])
 @editor_required
 def delete_expense(expense_id):
@@ -727,6 +747,8 @@ def compute_balance_report():
     years = db.session.query(Payment.year).distinct().all()
     years = sorted(set([y for (y,) in years]) | set(
         y for (y,) in db.session.query(extract("year", Expense.date)).distinct().all() if y is not None
+    ) | set(
+        y for (y,) in db.session.query(extract("year", FixedAsset.purchase_date)).distinct().all() if y is not None
     ))
     if not years:
         years = [date.today().year]
@@ -738,7 +760,9 @@ def compute_balance_report():
             .filter(Payment.year == y, Payment.paid.is_(True)).scalar() or 0
         spent = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
             .filter(extract("year", Expense.date) == y).scalar() or 0
-        collected, spent = float(collected), float(spent)
+        assets_bought = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)) \
+            .filter(extract("year", FixedAsset.purchase_date) == y).scalar() or 0
+        collected, spent = float(collected), float(spent) + float(assets_bought)
         net = collected - spent
         running += net
         rows.append({"year": y, "in": collected, "out": spent, "net": net, "balance": running})
@@ -756,16 +780,23 @@ def _cash_account_years():
     years |= set(
         y for (y,) in db.session.query(extract("year", Expense.date)).distinct().all() if y is not None
     )
+    years |= set(
+        y for (y,) in db.session.query(extract("year", FixedAsset.purchase_date)).distinct().all() if y is not None
+    )
     years.add(date.today().year)
     return sorted(int(y) for y in years)
 
 
 def compute_cash_account(year):
     """A running cash-book ledger: every actual money-in (payment received, by its
-    paid date) and money-out (expense, by its date) transaction, in order, with a
-    running balance — plus the opening balance brought forward into `year`."""
+    paid date) and money-out (expense or fixed-asset purchase, by its date)
+    transaction, in order, with a running balance — plus the opening balance
+    brought forward into `year`. A fixed asset (e.g. the Bajaj) is bought with the
+    group's cash, so its cost shows here as a cash outflow even though it's also
+    kept as an asset on record in the Bajaj > Fixed Assets section."""
     paid_payments = Payment.query.filter(Payment.paid.is_(True), Payment.paid_on.isnot(None)).all()
     expenses = Expense.query.all()
+    assets = FixedAsset.query.all()
 
     txns = []
     for p in paid_payments:
@@ -779,6 +810,12 @@ def compute_cash_account(year):
             "date": e.date, "kind": "out",
             "description": f"{e.description} ({e.category})" if e.category else e.description,
             "amount": float(e.amount),
+        })
+    for a in assets:
+        txns.append({
+            "date": a.purchase_date, "kind": "out",
+            "description": f"Fixed asset purchase: {a.name}",
+            "amount": float(a.cost),
         })
     txns.sort(key=lambda t: (t["date"], 0 if t["kind"] == "in" else 1))
 
