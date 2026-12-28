@@ -49,14 +49,6 @@
           <div class="small text-muted">${{ "%.2f"|format(c.current_rate) }}/month{% if c.current_rate_obj %} (from {{ c.current_rate_obj.effective_from.strftime('%d %b %Y') }}){% endif %} &middot; member since {{ c.joined_on.strftime('%d %b %Y') if c.joined_on else '—' }}{% if c.phone %} &middot; {{ c.phone }}{% endif %}{% if c.notes %} &middot; {{ c.notes }}{% endif %}</div>
         </div>
         <div class="d-flex align-items-center gap-2">
-          {% set status = this_month_status.get(c.id) %}
-          {% if status == 'paid' %}
-            <a class="badge bg-success text-decoration-none" href="{{ url_for('statement', contributor_id=c.id) }}" title="This month">Paid</a>
-          {% elif status == 'partial' %}
-            <a class="badge bg-warning text-dark text-decoration-none" href="{{ url_for('statement', contributor_id=c.id) }}" title="This month">Partial</a>
-          {% elif status == 'unpaid' %}
-            <a class="badge bg-secondary text-decoration-none" href="{{ url_for('payments', year=today_date.year, month=today_date.month) }}" title="This month">Unpaid</a>
-          {% endif %}
           {% if current_user.can_edit %}
           <div class="dropdown">
             <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Manage">
