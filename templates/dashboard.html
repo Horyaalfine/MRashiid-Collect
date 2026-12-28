@@ -86,8 +86,10 @@
           {% else %}
           <td class="text-end">${{ "%.2f"|format(r.due) }}</td>
           <td class="text-center">
-            {% if r.paid %}
+            {% if r.status == 'paid' %}
               <span class="badge bg-success">Paid</span>
+            {% elif r.status == 'partial' %}
+              <span class="badge bg-warning text-dark">Partial</span>
             {% else %}
               <span class="badge bg-secondary">Unpaid</span>
             {% endif %}

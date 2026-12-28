@@ -75,13 +75,10 @@ class Contributor(db.Model):
         return self.payments.filter_by(year=year, month=month).first()
 
     def total_paid(self, year=None):
-        q = self.payments.filter_by(paid=True)
+        q = self.payments
         if year:
             q = q.filter_by(year=year)
-        total = 0
-        for p in q:
-            total += float(p.amount)
-        return total
+        return sum(p.total_paid for p in q)
 
     def total_expected(self, year=None):
         q = self.payments
@@ -93,13 +90,10 @@ class Contributor(db.Model):
         return total
 
     def outstanding(self, year=None):
-        q = self.payments.filter_by(paid=False)
+        q = self.payments
         if year:
             q = q.filter_by(year=year)
-        total = 0
-        for p in q:
-            total += float(p.amount)
-        return total
+        return sum(p.outstanding_amount for p in q)
 
     def rate_on(self, year, month):
         """The monthly rate that applied for a given year/month, based on rate-change
@@ -164,13 +158,58 @@ class Payment(db.Model):
     year = db.Column(db.Integer, nullable=False)
     month = db.Column(db.Integer, nullable=False)  # 1-12
     amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)  # amount due that month
+    # Legacy fields — superseded by PaymentInstalment (below), which supports
+    # partial/instalment payments. Kept only so no old data is lost; a one-off
+    # migration copies any already-marked-paid row into a matching instalment,
+    # and nothing else reads these two columns any more.
     paid = db.Column(db.Boolean, default=False, nullable=False)
     paid_on = db.Column(db.Date)
     note = db.Column(db.String(255))
 
+    instalments = db.relationship(
+        "PaymentInstalment", backref="payment", cascade="all, delete-orphan",
+        lazy="dynamic", order_by="PaymentInstalment.paid_date",
+    )
+
     @property
     def month_name(self):
         return MONTH_NAMES[self.month - 1]
+
+    @property
+    def total_paid(self):
+        return sum(float(i.amount) for i in self.instalments)
+
+    @property
+    def outstanding_amount(self):
+        return max(float(self.amount) - self.total_paid, 0.0)
+
+    @property
+    def status(self):
+        paid, due = self.total_paid, float(self.amount)
+        if paid <= 0.0001:
+            return "unpaid"
+        if paid + 0.01 >= due:
+            return "paid"
+        return "partial"
+
+    @property
+    def last_paid_on(self):
+        last = self.instalments.order_by(None).order_by(db.desc("paid_date")).first()
+        return last.paid_date if last else None
+
+
+class PaymentInstalment(db.Model):
+    """One instalment paid toward a contributor's monthly due. A Payment can have
+    several of these until its outstanding_amount reaches zero — the same
+    partial/instalment pattern as DepositRepayment and CreditPayment below."""
+    __tablename__ = "payment_instalments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    payment_id = db.Column(db.Integer, db.ForeignKey("payments.id"), nullable=False)
+    amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    paid_date = db.Column(db.Date, nullable=False, default=date.today)
+    note = db.Column(db.String(255))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
 class Expense(db.Model):

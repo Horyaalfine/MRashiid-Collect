@@ -89,7 +89,11 @@
             <tr>
               <td>{{ row.period }}</td>
               <td class="text-end">${{ "%.2f"|format(row.due) }}</td>
-              <td class="text-center"><span class="badge {{ 'bg-success' if row.paid else 'bg-secondary' }}">{{ 'Paid' if row.paid else 'Unpaid' }}</span></td>
+              <td class="text-center">
+                {% if row.status == 'paid' %}<span class="badge bg-success">Paid</span>
+                {% elif row.status == 'partial' %}<span class="badge bg-warning text-dark">Partial ${{ "%.2f"|format(row.paid_amount) }}</span>
+                {% else %}<span class="badge bg-secondary">Unpaid</span>{% endif %}
+              </td>
               <td>{{ row.paid_on.strftime('%d %b %Y') if row.paid_on else '—' }}</td>
             </tr>
             {% endfor %}

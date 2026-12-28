@@ -19,7 +19,7 @@ from calendar import monthrange
 from models import (
     db, Contributor, Payment, Expense, MONTH_NAMES, VehicleIncome, VehicleExpense,
     FixedAsset, User, ROLES, ROLE_LABELS, ContributionRate, Deposit, Depositor,
-    Credit, Creditor, DepositRepayment, CreditPayment,
+    Credit, Creditor, DepositRepayment, CreditPayment, PaymentInstalment,
 )
 
 app = Flask(__name__)
@@ -306,17 +306,19 @@ def dashboard():
         not_yet_joined = bool(c.joined_on) and (year * 12 + month) < (c.joined_on.year * 12 + c.joined_on.month)
         p = c.payment_for(year, month)
         due = float(p.amount) if p else c.rate_on(year, month)
-        paid = bool(p and p.paid)
+        status = p.status if p else "unpaid"
         if not not_yet_joined:
             expected_total += due
-            if paid:
-                collected_total += due
-        rows.append({"contributor": c, "payment": p, "due": due, "paid": paid, "not_yet_joined": not_yet_joined})
+            if p:
+                collected_total += p.total_paid
+        rows.append({
+            "contributor": c, "payment": p, "due": due, "status": status,
+            "paid": status == "paid", "not_yet_joined": not_yet_joined,
+        })
 
     year_expected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
         .filter(Payment.year == year).scalar() or 0
-    year_collected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
-        .filter(Payment.year == year, Payment.paid.is_(True)).scalar() or 0
+    year_collected = sum(p.total_paid for p in Payment.query.filter_by(year=year).all())
     year_expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
         .filter(extract("year", Expense.date) == year).scalar() or 0
 
@@ -353,46 +355,64 @@ def _parse_date(value, default=None):
         return default
 
 
-@app.route("/payments/toggle/<int:contributor_id>/<int:year>/<int:month>", methods=["POST"])
+@app.route("/payments/<int:contributor_id>/<int:year>/<int:month>/mark-paid", methods=["POST"])
 @editor_required
-def toggle_payment(contributor_id, year, month):
+def mark_payment_paid(contributor_id, year, month):
+    """Quick one-click 'mark fully paid' — records a single instalment for
+    whatever is still outstanding on this month's due, dated today by default
+    (or a backdated date from the form)."""
     c = Contributor.query.get_or_404(contributor_id)
+    next_url = request.form.get("next") or url_for("payments", year=year, month=month)
     p = get_or_create_payment(c, year, month)
     if p is None:
         flash(f"{c.name} hadn't joined yet in {MONTH_NAMES[month-1]} {year}.", "danger")
-        return redirect(request.form.get("next") or url_for("payments", year=year, month=month))
-    p.paid = not p.paid
-    if p.paid:
-        # allow backdating the paid date from the form; default to today
-        p.paid_on = _parse_date(request.form.get("paid_on"), default=date.today())
-    else:
-        p.paid_on = None
+        return redirect(next_url)
+    if p.outstanding_amount <= 0.0001:
+        flash(f"{c.name} is already fully paid for {MONTH_NAMES[month-1]} {year}.", "info")
+        return redirect(next_url)
+    d = _parse_date(request.form.get("paid_on"), default=date.today())
+    db.session.add(PaymentInstalment(payment_id=p.id, amount=p.outstanding_amount, paid_date=d))
     db.session.commit()
-    if request.headers.get("X-Requested-With") == "fetch":
-        return jsonify({"paid": p.paid, "paid_on": p.paid_on.isoformat() if p.paid_on else None})
-    nxt = request.form.get("next") or url_for("payments", year=year, month=month)
-    return redirect(nxt)
+    flash(f"Marked {c.name} as paid in full for {MONTH_NAMES[month-1]} {year}.", "success")
+    return redirect(next_url)
 
 
-@app.route("/payments/set_date/<int:contributor_id>/<int:year>/<int:month>", methods=["POST"])
+@app.route("/payments/<int:contributor_id>/<int:year>/<int:month>/instalments/add", methods=["POST"])
 @editor_required
-def set_payment_date(contributor_id, year, month):
-    """Change the recorded paid date of an already-paid payment, without touching its paid status."""
+def add_payment_instalment(contributor_id, year, month):
+    """Record a partial (or full, custom-amount) payment toward this month's due."""
     c = Contributor.query.get_or_404(contributor_id)
+    next_url = request.form.get("next") or url_for("payments", year=year, month=month)
     p = get_or_create_payment(c, year, month)
     if p is None:
         flash(f"{c.name} hadn't joined yet in {MONTH_NAMES[month-1]} {year}.", "danger")
-        return redirect(request.form.get("next") or url_for("payments", year=year, month=month))
-    new_date = _parse_date(request.form.get("paid_on"))
-    if not new_date:
-        flash("Enter a valid date.", "danger")
-    else:
-        p.paid_on = new_date
-        p.paid = True
-        db.session.commit()
-        flash("Paid date updated.", "success")
-    nxt = request.form.get("next") or url_for("payments", year=year, month=month)
-    return redirect(nxt)
+        return redirect(next_url)
+    amount = request.form.get("amount", "0").strip() or "0"
+    amount = float(amount)
+    if amount <= 0:
+        flash("Payment amount must be greater than zero.", "danger")
+        return redirect(next_url)
+    if amount > p.outstanding_amount + 0.01:
+        flash(f"That's more than the ${p.outstanding_amount:.2f} still outstanding for "
+              f"{c.name} in {MONTH_NAMES[month-1]} {year}.", "danger")
+        return redirect(next_url)
+    d = _parse_date(request.form.get("paid_on"), default=date.today())
+    note = request.form.get("note", "").strip()
+    db.session.add(PaymentInstalment(payment_id=p.id, amount=amount, paid_date=d, note=note))
+    db.session.commit()
+    flash(f"Recorded ${amount:.2f} from {c.name} for {MONTH_NAMES[month-1]} {year}.", "success")
+    return redirect(next_url)
+
+
+@app.route("/payments/instalments/<int:instalment_id>/delete", methods=["POST"])
+@editor_required
+def delete_payment_instalment(instalment_id):
+    i = PaymentInstalment.query.get_or_404(instalment_id)
+    next_url = request.form.get("next") or url_for("payments")
+    db.session.delete(i)
+    db.session.commit()
+    flash("Payment instalment removed.", "success")
+    return redirect(next_url)
 
 
 @app.route("/payments")
@@ -466,9 +486,12 @@ def edit_contributor(contributor_id):
 
 
 def _recalc_unpaid_payments(c):
-    """After a rate change, recompute amounts for payment rows that aren't paid yet."""
-    for p in c.payments.filter_by(paid=False):
-        p.amount = c.rate_on(p.year, p.month)
+    """After a rate change, recompute amounts for payment rows that aren't paid yet
+    (not even partially — otherwise a partial instalment already on record could
+    end up exceeding the newly recalculated amount)."""
+    for p in c.payments:
+        if p.total_paid <= 0.0001:
+            p.amount = c.rate_on(p.year, p.month)
 
 
 @app.route("/contributors/<int:contributor_id>/rate", methods=["POST"])
@@ -541,17 +564,20 @@ def compute_statement(contributor_id, year):
     for m in range(1, 13):
         not_yet_joined = (year * 12 + m) < start_key
         p = c.payment_for(year, m)
+        status = (p.status if p else "unpaid") if not not_yet_joined else "unpaid"
         rows.append({
             "month": m, "month_name": MONTH_NAMES[m - 1],
             "payment": p,
             "due": 0.0 if not_yet_joined else (float(p.amount) if p else c.rate_on(year, m)),
-            "paid": bool(p and p.paid),
-            "paid_on": p.paid_on if p else None,
+            "paid_amount": p.total_paid if p else 0.0,
+            "status": status,
+            "paid": status == "paid",
+            "paid_on": p.last_paid_on if p else None,
             "not_yet_joined": not_yet_joined,
         })
 
     total_due = sum(r["due"] for r in rows)
-    total_paid = sum(r["due"] for r in rows if r["paid"])
+    total_paid = sum(r["paid_amount"] for r in rows)
     total_outstanding = total_due - total_paid
 
     return {
@@ -577,11 +603,13 @@ def statement(contributor_id):
 def export_statement_xlsx(contributor_id):
     year = request.args.get("year", date.today().year, type=int)
     ctx = compute_statement(contributor_id, year)
-    rows = [[r["month_name"], r["due"], "Paid" if r["paid"] else "Unpaid",
-             r["paid_on"].isoformat() if r["paid_on"] else ""] for r in ctx["rows"]]
-    rows.append(["Total", ctx["total_due"], f"Paid {ctx['total_paid']:.2f}", f"Outstanding {ctx['total_outstanding']:.2f}"])
+    status_labels = {"unpaid": "Unpaid", "partial": "Partially paid", "paid": "Paid"}
+    rows = [[r["month_name"], r["due"], r["paid_amount"], r["due"] - r["paid_amount"],
+             status_labels[r["status"]], r["paid_on"].isoformat() if r["paid_on"] else ""]
+            for r in ctx["rows"]]
+    rows.append(["Total", ctx["total_due"], ctx["total_paid"], ctx["total_outstanding"], "", ""])
     return build_xlsx(
-        [(f"{ctx['c'].name} {year}", ["Month", "Due", "Status", "Paid on"], rows)],
+        [(f"{ctx['c'].name} {year}", ["Month", "Due", "Paid", "Outstanding", "Status", "Last paid on"], rows)],
         f"statement_{ctx['c'].name.replace(' ', '_')}_{year}.xlsx",
     )
 
@@ -1023,8 +1051,7 @@ def compute_reports(year, month):
     for m in range(1, 13):
         expected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
             .filter(Payment.year == year, Payment.month == m).scalar() or 0
-        collected = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
-            .filter(Payment.year == year, Payment.month == m, Payment.paid.is_(True)).scalar() or 0
+        collected = sum(p.total_paid for p in Payment.query.filter_by(year=year, month=m).all())
         exp = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
             .filter(extract("year", Expense.date) == year, extract("month", Expense.date) == m).scalar() or 0
         monthly.append({
@@ -1057,9 +1084,10 @@ def compute_reports(year, month):
                 # a contributor yet then (ensure_payments_exist skips periods before joining).
                 continue
             due = float(p.amount)
-            paid = bool(p.paid)
-            per_contributor.append({"name": c.name, "due": due, "paid_amount": due if paid else 0,
-                                     "outstanding": 0 if paid else due, "status": "Paid" if paid else "Unpaid"})
+            paid_amt = p.total_paid
+            status_label = {"paid": "Paid", "partial": "Partial", "unpaid": "Unpaid"}[p.status]
+            per_contributor.append({"name": c.name, "due": due, "paid_amount": paid_amt,
+                                     "outstanding": due - paid_amt, "status": status_label})
         else:
             if c.payments.filter_by(year=year).count() == 0:
                 # Never had any payment obligation in this year — wasn't part of the group yet.
@@ -1133,7 +1161,7 @@ def compute_contributor_report(fy, fm, ty, tm):
             continue
         pmts.sort(key=lambda p: (p.year, p.month))
         due = sum(float(p.amount) for p in pmts)
-        paid_amt = sum(float(p.amount) for p in pmts if p.paid)
+        paid_amt = sum(p.total_paid for p in pmts)
         outstanding = due - paid_amt
         row = {
             "name": c.name, "due": due, "paid_amount": paid_amt, "outstanding": outstanding,
@@ -1145,8 +1173,9 @@ def compute_contributor_report(fy, fm, ty, tm):
             "rows": [
                 {
                     "period": f"{MONTH_NAMES[p.month - 1]} {p.year}",
-                    "due": float(p.amount), "paid": bool(p.paid),
-                    "paid_on": p.paid_on,
+                    "due": float(p.amount), "paid_amount": p.total_paid, "status": p.status,
+                    "paid": p.status == "paid",
+                    "paid_on": p.last_paid_on,
                 }
                 for p in pmts
             ],
@@ -1234,8 +1263,7 @@ def compute_income_expense_report(fy, fm, ty, tm):
     while k <= end_key:
         y, m = divmod(k - 1, 12)
         m += 1
-        income = db.session.query(db.func.coalesce(db.func.sum(Payment.amount), 0)) \
-            .filter(Payment.year == y, Payment.month == m, Payment.paid.is_(True)).scalar() or 0
+        income = sum(p.total_paid for p in Payment.query.filter_by(year=y, month=m).all())
         expenses = db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)) \
             .filter(extract("year", Expense.date) == y, extract("month", Expense.date) == m).scalar() or 0
         assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)) \
@@ -1328,8 +1356,8 @@ def compute_balance_report():
 
 def _cash_account_years():
     years = set(
-        y for (y,) in db.session.query(extract("year", Payment.paid_on))
-        .filter(Payment.paid.is_(True)).distinct().all() if y is not None
+        y for (y,) in db.session.query(extract("year", PaymentInstalment.paid_date)).distinct().all()
+        if y is not None
     )
     years |= set(
         y for (y,) in db.session.query(extract("year", Expense.date)).distinct().all() if y is not None
@@ -1373,11 +1401,12 @@ def _all_cash_txns():
     it's the reverse — cash out when the loan (Credit) is recorded, cash in when
     the borrower repays it (CreditPayment)."""
     txns = []
-    for p in Payment.query.filter(Payment.paid.is_(True), Payment.paid_on.isnot(None)).all():
+    for pi in PaymentInstalment.query.join(Payment).all():
+        p = pi.payment
         txns.append({
-            "date": p.paid_on, "kind": "in",
+            "date": pi.paid_date, "kind": "in",
             "description": f"{p.contributor.name} — contribution ({p.month_name} {p.year})",
-            "amount": float(p.amount),
+            "amount": float(pi.amount),
         })
     for e in Expense.query.all():
         txns.append({
@@ -2066,11 +2095,37 @@ def _one_time_add_creditor_is_bajaj_column():
         db.session.commit()
 
 
+def _one_time_migrate_legacy_payments_to_instalments():
+    """One-off, non-destructive: contributions now support partial/instalment
+    payments (PaymentInstalment), replacing the old single paid/paid_on flag.
+    Every Payment that was already marked fully paid under the old system, but
+    has no instalment recorded yet, gets one instalment created for it (the full
+    amount, dated on the old paid_on — or today if that was somehow never set),
+    so no payment history is lost and the Cash Account/Dashboard/Reports (which
+    now all read PaymentInstalment, not the old paid/paid_on columns) keep
+    showing every contribution ever actually recorded. Safe to run every
+    deploy — it only acts on a payment that still has zero instalments."""
+    legacy_paid = Payment.query.filter_by(paid=True).all()
+    changed = False
+    for p in legacy_paid:
+        if p.instalments.count() > 0:
+            continue
+        db.session.add(PaymentInstalment(
+            payment_id=p.id, amount=p.amount,
+            paid_date=p.paid_on or date.today(),
+            note="Migrated from the old mark-paid flag",
+        ))
+        changed = True
+    if changed:
+        db.session.commit()
+
+
 with app.app_context():
     db.create_all()
     _one_time_add_depositor_column()
     _one_time_add_creditor_is_bajaj_column()
     seed_if_empty()
+    _one_time_migrate_legacy_payments_to_instalments()
     fix_legacy_joined_dates()
     backfill_rate_history()
     seed_admin_if_empty()

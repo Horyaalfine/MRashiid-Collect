@@ -74,6 +74,7 @@
           <td class="text-end">${{ "%.2f"|format(r.outstanding) }}</td>
           <td class="text-center">
             {% if r.status in ('Paid', 'Paid up') %}<span class="badge bg-success">{{ r.status }}</span>
+            {% elif r.status == 'Partial' %}<span class="badge bg-warning text-dark">{{ r.status }}</span>
             {% else %}<span class="badge bg-secondary">{{ r.status }}</span>{% endif %}
           </td>
         </tr>
