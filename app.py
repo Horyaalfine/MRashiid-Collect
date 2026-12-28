@@ -254,8 +254,12 @@ def available_years():
         earliest_rate.year if earliest_rate else None,
     ) if y is not None]
     start_year = min(candidates) if candidates else date.today().year
-    years.update(range(start_year, date.today().year + 1))
+    # +2 (not +1) so next year is already selectable near year-end, before anyone
+    # has marked a payment in it yet — otherwise December 2026 could never reach
+    # 2027 since range()'s upper bound is exclusive.
+    years.update(range(start_year, date.today().year + 2))
     years.add(date.today().year)
+    years.add(date.today().year + 1)
     return sorted(years, reverse=True)
 
 
