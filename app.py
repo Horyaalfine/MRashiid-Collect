@@ -19,7 +19,7 @@ from calendar import monthrange
 from models import (
     db, Contributor, Payment, Expense, MONTH_NAMES, VehicleIncome, VehicleExpense,
     FixedAsset, User, ROLES, ROLE_LABELS, ContributionRate, Deposit, Depositor,
-    Credit, Creditor, DepositRepayment, CreditPayment, PaymentInstalment,
+    Credit, Creditor, DepositRepayment, CreditPayment, PaymentInstalment, ActivityLog,
 )
 
 app = Flask(__name__)
@@ -63,6 +63,17 @@ def editor_required(f):
     return role_required("admin", "staff")(f)
 
 
+def log_activity(action):
+    """Record one audit-trail entry for the signed-in user — just added to the
+    session, not committed on its own, so it's saved atomically together with
+    whatever change it's describing by that route's own db.session.commit()."""
+    db.session.add(ActivityLog(
+        user_id=current_user.id if current_user.is_authenticated else None,
+        username=current_user.username if current_user.is_authenticated else "system",
+        action=action,
+    ))
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if current_user.is_authenticated:
@@ -104,6 +115,7 @@ def change_password():
         else:
             current_user.set_password(new)
             current_user.must_change_password = False
+            log_activity("Changed own password")
             db.session.commit()
             flash("Password updated.", "success")
             return redirect(url_for("dashboard"))
@@ -116,6 +128,26 @@ def change_password():
 def users():
     people = User.query.order_by(User.username).all()
     return render_template("users.html", people=people, roles=ROLES, role_labels=ROLE_LABELS)
+
+
+@app.route("/activity-log")
+@role_required("admin")
+def activity_log():
+    """Who did what, and when — an append-only audit trail across the whole app."""
+    username_filter = request.args.get("username", "").strip()
+    q = ActivityLog.query.order_by(ActivityLog.created_at.desc())
+    if username_filter:
+        q = q.filter(ActivityLog.username == username_filter)
+    page = request.args.get("page", 1, type=int)
+    per_page = 100
+    total = q.count()
+    entries = q.offset((page - 1) * per_page).limit(per_page).all()
+    usernames = sorted({u for (u,) in db.session.query(ActivityLog.username).distinct().all()})
+    return render_template(
+        "activity_log.html", entries=entries, usernames=usernames,
+        username_filter=username_filter, page=page, per_page=per_page, total=total,
+        has_next=(page * per_page) < total, has_prev=page > 1,
+    )
 
 
 @app.route("/users/add", methods=["POST"])
@@ -135,6 +167,7 @@ def add_user():
     u = User(username=username, role=role, must_change_password=True)
     u.set_password(password)
     db.session.add(u)
+    log_activity(f"Created user '{username}' (role: {role})")
     db.session.commit()
     flash(f"Created user '{username}' with role {role}. They'll be asked to change their password on first login.", "success")
     return redirect(url_for("users"))
@@ -151,7 +184,9 @@ def set_user_role(user_id):
     if u.id == current_user.id and role != "admin":
         flash("You can't remove your own admin privilege.", "danger")
         return redirect(url_for("users"))
+    old_role = u.role
     u.role = role
+    log_activity(f"Changed {u.username}'s role from {old_role} to {role}")
     db.session.commit()
     flash(f"{u.username}'s role is now {role}.", "success")
     return redirect(url_for("users"))
@@ -165,6 +200,7 @@ def toggle_user_active(user_id):
         flash("You can't deactivate your own account.", "danger")
         return redirect(url_for("users"))
     u.active = not u.active
+    log_activity(("Reactivated " if u.active else "Deactivated ") + f"user '{u.username}'")
     db.session.commit()
     flash(("Reactivated " if u.active else "Deactivated ") + u.username, "success")
     return redirect(url_for("users"))
@@ -180,6 +216,7 @@ def reset_user_password(user_id):
         return redirect(url_for("users"))
     u.set_password(new_password)
     u.must_change_password = True
+    log_activity(f"Reset password for user '{u.username}'")
     db.session.commit()
     flash(f"Password reset for {u.username}. They'll be asked to change it on next login.", "success")
     return redirect(url_for("users"))
@@ -194,6 +231,7 @@ def delete_user(user_id):
         return redirect(url_for("users"))
     name = u.username
     db.session.delete(u)
+    log_activity(f"Deleted user '{name}'")
     db.session.commit()
     flash(f"Deleted user '{name}'.", "success")
     return redirect(url_for("users"))
@@ -371,7 +409,9 @@ def mark_payment_paid(contributor_id, year, month):
         flash(f"{c.name} is already fully paid for {MONTH_NAMES[month-1]} {year}.", "info")
         return redirect(next_url)
     d = _parse_date(request.form.get("paid_on"), default=date.today())
-    db.session.add(PaymentInstalment(payment_id=p.id, amount=p.outstanding_amount, paid_date=d))
+    amt = p.outstanding_amount
+    db.session.add(PaymentInstalment(payment_id=p.id, amount=amt, paid_date=d))
+    log_activity(f"Marked {c.name} paid in full for {MONTH_NAMES[month-1]} {year} (${amt:.2f})")
     db.session.commit()
     flash(f"Marked {c.name} as paid in full for {MONTH_NAMES[month-1]} {year}.", "success")
     return redirect(next_url)
@@ -399,6 +439,7 @@ def add_payment_instalment(contributor_id, year, month):
     d = _parse_date(request.form.get("paid_on"), default=date.today())
     note = request.form.get("note", "").strip()
     db.session.add(PaymentInstalment(payment_id=p.id, amount=amount, paid_date=d, note=note))
+    log_activity(f"Recorded a partial payment of ${amount:.2f} from {c.name} for {MONTH_NAMES[month-1]} {year}")
     db.session.commit()
     flash(f"Recorded ${amount:.2f} from {c.name} for {MONTH_NAMES[month-1]} {year}.", "success")
     return redirect(next_url)
@@ -409,6 +450,9 @@ def add_payment_instalment(contributor_id, year, month):
 def delete_payment_instalment(instalment_id):
     i = PaymentInstalment.query.get_or_404(instalment_id)
     next_url = request.form.get("next") or url_for("payments")
+    p = i.payment
+    log_activity(f"Removed a ${float(i.amount):.2f} instalment from {p.contributor.name}'s "
+                 f"{MONTH_NAMES[p.month-1]} {p.year} payment")
     db.session.delete(i)
     db.session.commit()
     flash("Payment instalment removed.", "success")
@@ -465,6 +509,7 @@ def add_contributor():
         effective_from=joined_on,
         note="Initial rate",
     ))
+    log_activity(f"Added contributor '{name}' (${float(amount):.2f}/month)")
     db.session.commit()
 
     # backfill payment rows for the current year so they show immediately
@@ -477,9 +522,12 @@ def add_contributor():
 @editor_required
 def edit_contributor(contributor_id):
     c = Contributor.query.get_or_404(contributor_id)
+    old_name = c.name
     c.name = request.form.get("name", c.name).strip()
     c.phone = request.form.get("phone", "").strip()
     c.notes = request.form.get("notes", "").strip()
+    log_activity(f"Edited contributor profile: {old_name}" +
+                 (f" (renamed to {c.name})" if c.name != old_name else ""))
     db.session.commit()
     flash(f"Updated {c.name}.", "success")
     return redirect(url_for("contributors"))
@@ -508,6 +556,8 @@ def change_contributor_rate(contributor_id):
         contributor_id=c.id, amount=float(amount),
         effective_from=effective_from, note=note,
     ))
+    log_activity(f"Changed {c.name}'s rate to ${float(amount):.2f}/month "
+                 f"(effective {effective_from.strftime('%d %b %Y')})")
     db.session.commit()
     # keep the headline monthly_amount in step with whatever rate is current today
     c.monthly_amount = c.current_rate
@@ -525,6 +575,8 @@ def delete_contributor_rate(contributor_id, rate_id):
     if c.rates.count() <= 1:
         flash("A contributor needs at least one rate on record.", "danger")
         return redirect(url_for("contributors"))
+    log_activity(f"Removed a ${float(r.amount):.2f} rate entry (from "
+                 f"{r.effective_from.strftime('%d %b %Y')}) for {c.name}")
     db.session.delete(r)
     db.session.commit()
     c.monthly_amount = c.current_rate
@@ -539,6 +591,7 @@ def delete_contributor_rate(contributor_id, rate_id):
 def toggle_contributor_active(contributor_id):
     c = Contributor.query.get_or_404(contributor_id)
     c.active = not c.active
+    log_activity(("Reactivated " if c.active else "Deactivated ") + f"contributor {c.name}")
     db.session.commit()
     flash(("Reactivated " if c.active else "Made inactive: ") + c.name, "success")
     return redirect(url_for("contributors"))
@@ -549,6 +602,7 @@ def toggle_contributor_active(contributor_id):
 def delete_contributor(contributor_id):
     c = Contributor.query.get_or_404(contributor_id)
     name = c.name
+    log_activity(f"Deleted contributor '{name}' and all their payment records")
     db.session.delete(c)
     db.session.commit()
     flash(f"Deleted {name} and all their payment records.", "success")
@@ -666,6 +720,7 @@ def add_expense():
         return redirect(url_for("expenses"))
     e = Expense(date=d, description=description, category=category, amount=float(amount))
     db.session.add(e)
+    log_activity(f"Added expense: {description} — ${float(amount):.2f} ({category})")
     db.session.commit()
     flash("Expense added.", "success")
     return redirect(url_for("expenses"))
@@ -685,6 +740,7 @@ def edit_expense(expense_id):
     amount = request.form.get("amount", "").strip()
     if amount:
         e.amount = float(amount)
+    log_activity(f"Edited expense: {e.description} — ${float(e.amount):.2f}")
     db.session.commit()
     flash("Expense updated.", "success")
     return redirect(url_for("expenses"))
@@ -694,6 +750,7 @@ def edit_expense(expense_id):
 @editor_required
 def delete_expense(expense_id):
     e = Expense.query.get_or_404(expense_id)
+    log_activity(f"Deleted expense: {e.description} — ${float(e.amount):.2f}")
     db.session.delete(e)
     db.session.commit()
     flash("Expense deleted.", "success")
@@ -753,6 +810,7 @@ def add_depositor():
         flash("Depositor name is required.", "danger")
         return redirect(url_for("deposits"))
     db.session.add(Depositor(name=name))
+    log_activity(f"Added depositor '{name}'")
     db.session.commit()
     flash(f"Added depositor: {name}.", "success")
     return redirect(url_for("deposits"))
@@ -768,6 +826,7 @@ def edit_depositor(depositor_id):
         return redirect(url_for("deposits"))
     p.name = name
     p.active = request.form.get("active") == "on"
+    log_activity(f"Updated depositor '{p.name}'")
     db.session.commit()
     flash(f"Updated depositor: {p.name}.", "success")
     return redirect(url_for("deposits"))
@@ -781,6 +840,7 @@ def delete_depositor(depositor_id):
         flash(f"Can't delete {p.name} — they have deposit entries on record. "
               "Mark them inactive instead.", "danger")
         return redirect(url_for("deposits"))
+    log_activity(f"Deleted depositor '{p.name}'")
     db.session.delete(p)
     db.session.commit()
     flash(f"Deleted depositor: {p.name}.", "success")
@@ -806,6 +866,7 @@ def add_deposit():
     note = request.form.get("note", "").strip()
     dep = Deposit(depositor_id=depositor.id, amount=float(amount), deposit_date=d, note=note)
     db.session.add(dep)
+    log_activity(f"Recorded a deposit of ${float(amount):.2f} from {depositor.name}")
     db.session.commit()
     flash(f"Deposit of ${float(amount):.2f} from {depositor.name} recorded.", "success")
     return redirect(url_for("deposits"))
@@ -823,6 +884,7 @@ def edit_deposit(deposit_id):
     if amount:
         dep.amount = float(amount)
     dep.note = request.form.get("note", "").strip()
+    log_activity(f"Edited a deposit from {dep.depositor.name} (${float(dep.amount):.2f})")
     db.session.commit()
     flash("Deposit updated.", "success")
     return redirect(url_for("deposits"))
@@ -843,6 +905,7 @@ def add_deposit_repayment(deposit_id):
     d = _parse_date(request.form.get("paid_date"), default=date.today())
     note = request.form.get("note", "").strip()
     db.session.add(DepositRepayment(deposit_id=dep.id, amount=amount, paid_date=d, note=note))
+    log_activity(f"Repaid ${amount:.2f} of the deposit from {dep.depositor.name}")
     db.session.commit()
     flash(f"Recorded ${amount:.2f} repaid by {dep.depositor.name}.", "success")
     return redirect(url_for("deposits"))
@@ -852,6 +915,8 @@ def add_deposit_repayment(deposit_id):
 @editor_required
 def delete_deposit_repayment(repayment_id):
     r = DepositRepayment.query.get_or_404(repayment_id)
+    log_activity(f"Removed a ${float(r.amount):.2f} deposit-repayment instalment "
+                 f"for {r.deposit.depositor.name}")
     db.session.delete(r)
     db.session.commit()
     flash("Repayment instalment removed.", "success")
@@ -862,6 +927,8 @@ def delete_deposit_repayment(repayment_id):
 @editor_required
 def delete_deposit(deposit_id):
     dep = Deposit.query.get_or_404(deposit_id)
+    log_activity(f"Deleted a ${float(dep.amount):.2f} deposit from {dep.depositor.name} "
+                 "and all its repayment instalments")
     db.session.delete(dep)
     db.session.commit()
     flash("Deposit entry deleted.", "success")
@@ -926,6 +993,7 @@ def add_creditor():
         flash("Borrower name is required.", "danger")
         return redirect(url_for("creditors_page"))
     db.session.add(Creditor(name=name, is_bajaj=request.form.get("is_bajaj") == "on"))
+    log_activity(f"Added borrower '{name}'")
     db.session.commit()
     flash(f"Added borrower: {name}.", "success")
     return redirect(url_for("creditors_page"))
@@ -942,6 +1010,7 @@ def edit_creditor(creditor_id):
     p.name = name
     p.active = request.form.get("active") == "on"
     p.is_bajaj = request.form.get("is_bajaj") == "on"
+    log_activity(f"Updated borrower '{p.name}'")
     db.session.commit()
     flash(f"Updated borrower: {p.name}.", "success")
     return redirect(url_for("creditors_page"))
@@ -955,6 +1024,7 @@ def delete_creditor(creditor_id):
         flash(f"Can't delete {p.name} — they have loan entries on record. "
               "Mark them inactive instead.", "danger")
         return redirect(url_for("creditors_page"))
+    log_activity(f"Deleted borrower '{p.name}'")
     db.session.delete(p)
     db.session.commit()
     flash(f"Deleted borrower: {p.name}.", "success")
@@ -980,6 +1050,7 @@ def add_credit():
     note = request.form.get("note", "").strip()
     cr = Credit(creditor_id=creditor.id, amount=float(amount), credit_date=d, note=note)
     db.session.add(cr)
+    log_activity(f"Recorded a loan of ${float(amount):.2f} to {creditor.name}")
     db.session.commit()
     flash(f"Recorded ${float(amount):.2f} loaned out to {creditor.name}.", "success")
     return redirect(url_for("creditors_page"))
@@ -997,6 +1068,7 @@ def edit_credit(credit_id):
     if amount:
         cr.amount = float(amount)
     cr.note = request.form.get("note", "").strip()
+    log_activity(f"Edited a loan to {cr.creditor.name} (${float(cr.amount):.2f})")
     db.session.commit()
     flash("Loan entry updated.", "success")
     return redirect(url_for("creditors_page"))
@@ -1018,6 +1090,7 @@ def add_credit_payment(credit_id):
     d = _parse_date(request.form.get("paid_date"), default=date.today())
     note = request.form.get("note", "").strip()
     db.session.add(CreditPayment(credit_id=cr.id, amount=amount, paid_date=d, note=note))
+    log_activity(f"Recorded a loan repayment of ${amount:.2f} from {cr.creditor.name}")
     db.session.commit()
     flash(f"Recorded ${amount:.2f} repaid by {cr.creditor.name}.", "success")
     return redirect(next_url)
@@ -1027,6 +1100,8 @@ def add_credit_payment(credit_id):
 @editor_required
 def delete_credit_payment(payment_id):
     p = CreditPayment.query.get_or_404(payment_id)
+    log_activity(f"Removed a ${float(p.amount):.2f} loan-repayment instalment "
+                 f"for {p.credit.creditor.name}")
     db.session.delete(p)
     db.session.commit()
     flash("Repayment instalment removed.", "success")
@@ -1037,6 +1112,8 @@ def delete_credit_payment(payment_id):
 @editor_required
 def delete_credit(credit_id):
     cr = Credit.query.get_or_404(credit_id)
+    log_activity(f"Deleted a ${float(cr.amount):.2f} loan to {cr.creditor.name} "
+                 "and all its repayment instalments")
     db.session.delete(cr)
     db.session.commit()
     flash("Loan entry deleted.", "success")
@@ -1690,6 +1767,7 @@ def add_vehicle_income():
     amount = request.form.get("amount", "0").strip() or "0"
     description = request.form.get("description", "").strip()
     db.session.add(VehicleIncome(date=d, amount=float(amount), description=description))
+    log_activity(f"Recorded Bajaj income: {description or 'income'} — ${float(amount):.2f}")
     db.session.commit()
     flash("Bajaj income recorded.", "success")
     return redirect(request.form.get("next") or url_for("bajaj_dashboard"))
@@ -1705,6 +1783,7 @@ def edit_vehicle_income(income_id):
     if amount:
         i.amount = float(amount)
     i.description = request.form.get("description", "").strip()
+    log_activity(f"Edited Bajaj income entry: {i.description or 'income'} — ${float(i.amount):.2f}")
     db.session.commit()
     flash("Income entry updated.", "success")
     return redirect(request.form.get("next") or url_for("bajaj_dashboard"))
@@ -1714,6 +1793,7 @@ def edit_vehicle_income(income_id):
 @editor_required
 def delete_vehicle_income(income_id):
     i = VehicleIncome.query.get_or_404(income_id)
+    log_activity(f"Deleted Bajaj income entry: {i.description or 'income'} — ${float(i.amount):.2f}")
     db.session.delete(i)
     db.session.commit()
     flash("Income entry deleted.", "success")
@@ -1734,6 +1814,7 @@ def add_vehicle_expense():
         flash("Description is required.", "danger")
         return redirect(request.form.get("next") or url_for("bajaj_dashboard"))
     db.session.add(VehicleExpense(date=d, description=description, category=category, amount=float(amount)))
+    log_activity(f"Recorded Bajaj expense: {description} — ${float(amount):.2f} ({category})")
     db.session.commit()
     flash("Bajaj expense recorded.", "success")
     return redirect(request.form.get("next") or url_for("bajaj_dashboard"))
@@ -1753,6 +1834,7 @@ def edit_vehicle_expense(expense_id):
     amount = request.form.get("amount", "").strip()
     if amount:
         e.amount = float(amount)
+    log_activity(f"Edited Bajaj expense: {e.description} — ${float(e.amount):.2f}")
     db.session.commit()
     flash("Expense entry updated.", "success")
     return redirect(request.form.get("next") or url_for("bajaj_dashboard"))
@@ -1762,6 +1844,7 @@ def edit_vehicle_expense(expense_id):
 @editor_required
 def delete_vehicle_expense(expense_id):
     e = VehicleExpense.query.get_or_404(expense_id)
+    log_activity(f"Deleted Bajaj expense: {e.description} — ${float(e.amount):.2f}")
     db.session.delete(e)
     db.session.commit()
     flash("Expense entry deleted.", "success")
@@ -1786,6 +1869,7 @@ def add_fixed_asset():
         name=name, description=description, category=category,
         cost=float(cost), purchase_date=d,
     ))
+    log_activity(f"Added fixed asset '{name}' — ${float(cost):.2f}")
     db.session.commit()
     flash(f"Added fixed asset: {name}.", "success")
     return redirect(url_for("bajaj_dashboard"))
@@ -1806,6 +1890,7 @@ def edit_fixed_asset(asset_id):
     cost = request.form.get("cost", "").strip()
     if cost:
         a.cost = float(cost)
+    log_activity(f"Updated fixed asset '{a.name}'")
     db.session.commit()
     flash(f"Updated asset: {a.name}.", "success")
     return redirect(url_for("bajaj_dashboard"))
@@ -1815,6 +1900,7 @@ def edit_fixed_asset(asset_id):
 @editor_required
 def delete_fixed_asset(asset_id):
     a = FixedAsset.query.get_or_404(asset_id)
+    log_activity(f"Deleted fixed asset '{a.name}'")
     db.session.delete(a)
     db.session.commit()
     flash(f"Deleted asset: {a.name}.", "success")
@@ -1878,11 +1964,13 @@ def bajaj_withdraw_cash():
             flash(f"That's more than the ${cr.outstanding_amount:.2f} still outstanding on this loan.", "danger")
             return redirect(next_url)
         db.session.add(CreditPayment(credit_id=cr.id, amount=amount, paid_date=d, note=note))
+        log_activity(f"Withdrew ${amount:.2f} from the Bajaj till to repay {cr.creditor.name}")
         db.session.commit()
         flash(f"Withdrew ${amount:.2f} to repay {cr.creditor.name}.", "success")
     else:
         description = note or "Cash withdrawal"
         db.session.add(VehicleExpense(date=d, description=description, category="Cash withdrawal", amount=amount))
+        log_activity(f"Withdrew ${amount:.2f} from the Bajaj till ({description})")
         db.session.commit()
         flash(f"Withdrew ${amount:.2f} from the Bajaj till.", "success")
     return redirect(next_url)

@@ -53,6 +53,7 @@
             <li><span class="dropdown-item-text small text-muted">Role: {{ current_user.role }}</span></li>
             {% if current_user.is_admin %}
             <li><a class="dropdown-item" href="{{ url_for('users') }}"><i class="bi bi-person-badge"></i> Manage users</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('activity_log') }}"><i class="bi bi-clock-history"></i> Activity log</a></li>
             <li><hr class="dropdown-divider"></li>
             {% endif %}
             <li><a class="dropdown-item" href="{{ url_for('change_password') }}"><i class="bi bi-key"></i> Change password</a></li>

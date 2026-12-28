@@ -409,3 +409,20 @@ class FixedAsset(db.Model):
     cost = db.Column(db.Numeric(10, 2), nullable=False, default=0)
     purchase_date = db.Column(db.Date, nullable=False, default=date.today)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class ActivityLog(db.Model):
+    """Append-only audit trail: who did what, and when. Covers every add/edit/
+    delete action across the app (contributors, payments, expenses, deposits,
+    loans, Bajaj entries, user admin, etc.) so an admin can see who did what.
+    username is a snapshot, not just a foreign key, so the entry still reads
+    sensibly even if the user account is later deleted."""
+    __tablename__ = "activity_log"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    username = db.Column(db.String(80), nullable=False)
+    action = db.Column(db.String(500), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    user = db.relationship("User")
