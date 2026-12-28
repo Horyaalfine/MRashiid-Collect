@@ -440,9 +440,17 @@ def payments():
 @login_required
 def contributors():
     people = Contributor.query.order_by(Contributor.active.desc(), Contributor.name).all()
+    today = date.today()
+    this_month_status = {}
+    for c in people:
+        if c.joined_on and (today.year * 12 + today.month) < (c.joined_on.year * 12 + c.joined_on.month):
+            this_month_status[c.id] = None  # not yet joined
+        else:
+            p = c.payment_for(today.year, today.month)
+            this_month_status[c.id] = p.status if p else "unpaid"
     return render_template(
-        "contributors.html", people=people,
-        today_iso=date.today().isoformat(), today_date=date.today(),
+        "contributors.html", people=people, this_month_status=this_month_status,
+        today_iso=today.isoformat(), today_date=today,
     )
 
 

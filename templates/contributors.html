@@ -48,18 +48,38 @@
           </div>
           <div class="small text-muted">${{ "%.2f"|format(c.current_rate) }}/month{% if c.current_rate_obj %} (from {{ c.current_rate_obj.effective_from.strftime('%d %b %Y') }}){% endif %} &middot; member since {{ c.joined_on.strftime('%d %b %Y') if c.joined_on else '—' }}{% if c.phone %} &middot; {{ c.phone }}{% endif %}{% if c.notes %} &middot; {{ c.notes }}{% endif %}</div>
         </div>
-        {% if current_user.can_edit %}
-        <div class="d-flex gap-1">
-          <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#edit-{{ c.id }}" title="Edit details"><i class="bi bi-pencil"></i></button>
-          <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#rate-{{ c.id }}" title="Change rate"><i class="bi bi-cash-coin"></i></button>
-          <form method="post" action="{{ url_for('toggle_contributor_active', contributor_id=c.id) }}">
-            <button class="btn btn-sm btn-outline-secondary" type="submit">{{ 'Reactivate' if not c.active else 'Deactivate' }}</button>
-          </form>
-          <form method="post" action="{{ url_for('delete_contributor', contributor_id=c.id) }}" onsubmit="return confirm('Delete {{ c.name }} and all their payment history? This cannot be undone.');">
-            <button class="btn btn-sm btn-outline-danger" type="submit"><i class="bi bi-trash"></i></button>
-          </form>
+        <div class="d-flex align-items-center gap-2">
+          {% set status = this_month_status.get(c.id) %}
+          {% if status == 'paid' %}
+            <a class="badge bg-success text-decoration-none" href="{{ url_for('statement', contributor_id=c.id) }}" title="This month">Paid</a>
+          {% elif status == 'partial' %}
+            <a class="badge bg-warning text-dark text-decoration-none" href="{{ url_for('statement', contributor_id=c.id) }}" title="This month">Partial</a>
+          {% elif status == 'unpaid' %}
+            <a class="badge bg-secondary text-decoration-none" href="{{ url_for('payments', year=today_date.year, month=today_date.month) }}" title="This month">Unpaid</a>
+          {% endif %}
+          {% if current_user.can_edit %}
+          <div class="dropdown">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Manage">
+              <i class="bi bi-three-dots-vertical"></i>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end">
+              <li><button class="dropdown-item" type="button" data-bs-toggle="collapse" data-bs-target="#edit-{{ c.id }}"><i class="bi bi-pencil me-1"></i> Edit profile</button></li>
+              <li><button class="dropdown-item" type="button" data-bs-toggle="collapse" data-bs-target="#rate-{{ c.id }}"><i class="bi bi-cash-coin me-1"></i> Change rate</button></li>
+              <li>
+                <form method="post" action="{{ url_for('toggle_contributor_active', contributor_id=c.id) }}">
+                  <button class="dropdown-item" type="submit"><i class="bi bi-toggle2-off me-1"></i> {{ 'Reactivate' if not c.active else 'Deactivate' }}</button>
+                </form>
+              </li>
+              <li><hr class="dropdown-divider"></li>
+              <li>
+                <form method="post" action="{{ url_for('delete_contributor', contributor_id=c.id) }}" onsubmit="return confirm('Delete {{ c.name }} and all their payment history? This cannot be undone.');">
+                  <button class="dropdown-item text-danger" type="submit"><i class="bi bi-trash me-1"></i> Delete</button>
+                </form>
+              </li>
+            </ul>
+          </div>
+          {% endif %}
         </div>
-        {% endif %}
       </div>
       {% if current_user.can_edit %}
       <div class="collapse mt-2" id="edit-{{ c.id }}">
