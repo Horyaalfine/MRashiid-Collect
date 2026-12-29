@@ -29,6 +29,13 @@ BAJAJ_RENTAL_START = date(2025, 11, 24)
 BAJAJ_RENTAL_INTERVAL_DAYS = 2
 BAJAJ_RENTAL_RATE = 15.00
 
+# In practice the "every other day" schedule has slipped by a day twice (per
+# the Bajaj's own kept payment log): the period starting on each of these
+# dates is followed by a 1-day gap instead of the usual 2-day gap, after
+# which the normal 2-day cadence resumes. Baked in so the auto-generated
+# schedule matches what was actually collected.
+BAJAJ_RENTAL_DRIFT_DATES = {date(2026, 1, 3), date(2026, 1, 14)}
+
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
 
@@ -286,23 +293,27 @@ def ensure_payments_exist(year):
 
 
 def ensure_rental_periods_exist(through=None):
-    """Make sure a RentalPeriod row exists for every 2-day stretch from the
+    """Make sure a RentalPeriod row exists for every stretch (normally 2 days,
+    with the two known 1-day slips in BAJAJ_RENTAL_DRIFT_DATES) from the
     Bajaj's rental start date up to (and including the one covering) `through`
     (today, by default). Safe to call repeatedly — only ever adds rows that
     don't exist yet, so it keeps the schedule topped up as real time passes."""
     through = through or date.today()
     existing_starts = {p.period_start for p in RentalPeriod.query.all()}
+    starts = []
     d = BAJAJ_RENTAL_START
-    changed = False
     while d <= through:
-        if d not in existing_starts:
-            db.session.add(RentalPeriod(
-                period_start=d,
-                period_end=d + timedelta(days=BAJAJ_RENTAL_INTERVAL_DAYS - 1),
-                amount=BAJAJ_RENTAL_RATE,
-            ))
-            changed = True
-        d += timedelta(days=BAJAJ_RENTAL_INTERVAL_DAYS)
+        starts.append(d)
+        step = 1 if d in BAJAJ_RENTAL_DRIFT_DATES else BAJAJ_RENTAL_INTERVAL_DAYS
+        d += timedelta(days=step)
+    changed = False
+    for i, s in enumerate(starts):
+        if s in existing_starts:
+            continue
+        end = (starts[i + 1] - timedelta(days=1)) if i + 1 < len(starts) \
+            else s + timedelta(days=BAJAJ_RENTAL_INTERVAL_DAYS - 1)
+        db.session.add(RentalPeriod(period_start=s, period_end=end, amount=BAJAJ_RENTAL_RATE))
+        changed = True
     if changed:
         db.session.commit()
 
@@ -2375,6 +2386,67 @@ def _one_time_backfill_rental_payments_nov24_to_dec16():
     db.session.commit()
 
 
+def _one_time_fix_rental_schedule_drift():
+    """One-off, non-destructive: ensure_rental_periods_exist originally used a
+    rigid every-2-days formula with no drift, so it auto-generated some period
+    dates (from 5 Jan 2026 onward) that don't match what the Bajaj's kept
+    payment log actually shows happened (see BAJAJ_RENTAL_DRIFT_DATES). Those
+    stale, never-paid periods are deleted here so ensure_rental_periods_exist
+    can regenerate the corrected schedule in their place. Guarded on the one
+    known stale date — skips entirely once it's gone."""
+    if not RentalPeriod.query.filter_by(period_start=date(2026, 1, 5)).first():
+        return
+    stale = RentalPeriod.query.filter(RentalPeriod.period_start >= date(2026, 1, 4)).all()
+    changed = False
+    for p in stale:
+        if p.instalments.count() == 0:
+            db.session.delete(p)
+            changed = True
+    if changed:
+        db.session.commit()
+
+
+def _one_time_backfill_rental_payments_dec18_to_jun14():
+    """One-off: apply MRAhmed's own kept Bajaj rental payment log for rental
+    periods 18 Dec 2025 through 14 Jun 2026 as recorded instalments (full or
+    partial, matching the log exactly; periods the log shows $0 for are left
+    unpaid). Safe to run every deploy: skips entirely once this backfill's own
+    marker note is found on any instalment."""
+    marker = "Imported from payment log (18 Dec 2025-14 Jun 2026)"
+    if RentalInstalment.query.filter_by(note=marker).first():
+        return
+    amounts = {
+        date(2025, 12, 18): 15.00, date(2025, 12, 20): 15.00, date(2025, 12, 22): 15.00,
+        date(2025, 12, 24): 15.00, date(2025, 12, 28): 14.00, date(2025, 12, 30): 15.00,
+        date(2026, 1, 1): 15.00, date(2026, 1, 3): 15.00, date(2026, 1, 4): 15.00,
+        date(2026, 1, 6): 15.00, date(2026, 1, 12): 15.00, date(2026, 1, 14): 15.00,
+        date(2026, 1, 17): 15.00, date(2026, 1, 19): 13.00, date(2026, 1, 21): 15.00,
+        date(2026, 1, 25): 15.00, date(2026, 1, 27): 10.00, date(2026, 1, 31): 15.00,
+        date(2026, 2, 2): 15.00, date(2026, 2, 4): 15.00, date(2026, 2, 12): 15.00,
+        date(2026, 2, 14): 15.00, date(2026, 2, 16): 8.00, date(2026, 2, 18): 15.00,
+        date(2026, 2, 22): 13.00, date(2026, 2, 26): 13.00, date(2026, 2, 28): 15.00,
+        date(2026, 3, 2): 15.00, date(2026, 3, 4): 15.00, date(2026, 3, 12): 13.00,
+        date(2026, 3, 14): 13.00, date(2026, 3, 18): 13.00, date(2026, 3, 22): 12.00,
+        date(2026, 3, 24): 12.00, date(2026, 3, 26): 12.00, date(2026, 3, 30): 13.00,
+        date(2026, 4, 1): 13.00, date(2026, 4, 5): 12.00, date(2026, 4, 9): 12.00,
+        date(2026, 4, 11): 12.00, date(2026, 4, 15): 12.00, date(2026, 4, 19): 12.00,
+        date(2026, 4, 21): 10.00, date(2026, 4, 27): 12.00, date(2026, 4, 29): 12.00,
+        date(2026, 5, 3): 7.00, date(2026, 5, 7): 12.00, date(2026, 5, 11): 10.00,
+        date(2026, 5, 13): 12.00, date(2026, 5, 17): 10.00, date(2026, 5, 19): 10.00,
+        date(2026, 5, 21): 10.00, date(2026, 5, 23): 10.00, date(2026, 5, 25): 10.00,
+        date(2026, 5, 31): 10.00, date(2026, 6, 6): 10.00, date(2026, 6, 8): 10.00,
+        date(2026, 6, 14): 10.00,
+    }
+    for d, amt in amounts.items():
+        p = RentalPeriod.query.filter_by(period_start=d).first()
+        if p and p.outstanding_amount > 0.01:
+            db.session.add(RentalInstalment(
+                period_id=p.id, amount=min(amt, p.outstanding_amount),
+                paid_date=d, note=marker,
+            ))
+    db.session.commit()
+
+
 with app.app_context():
     db.create_all()
     _one_time_add_depositor_column()
@@ -2383,8 +2455,10 @@ with app.app_context():
     _one_time_migrate_legacy_payments_to_instalments()
     fix_legacy_joined_dates()
     backfill_rate_history()
+    _one_time_fix_rental_schedule_drift()
     ensure_rental_periods_exist()
     _one_time_backfill_rental_payments_nov24_to_dec16()
+    _one_time_backfill_rental_payments_dec18_to_jun14()
     seed_admin_if_empty()
 
 
