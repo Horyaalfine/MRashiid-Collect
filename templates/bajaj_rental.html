@@ -3,13 +3,16 @@
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
   <h4 class="mb-0"><i class="bi bi-calendar2-check"></i> Bajaj Rental</h4>
-  <form class="d-flex gap-2" method="get">
-    <select name="year" class="form-select form-select-sm" onchange="this.form.submit()">
-      {% for y in years %}
-      <option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>
-      {% endfor %}
-    </select>
-  </form>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('bajaj_rental_report') }}" class="btn btn-sm btn-outline-dark"><i class="bi bi-clipboard-data"></i> Rental Report</a>
+    <form class="d-flex gap-2" method="get">
+      <select name="year" class="form-select form-select-sm" onchange="this.form.submit()">
+        {% for y in years %}
+        <option value="{{ y }}" {{ 'selected' if y == year }}>{{ y }}</option>
+        {% endfor %}
+      </select>
+    </form>
+  </div>
 </div>
 
 <p class="text-muted small">The Bajaj is rented out at ${{ "%.2f"|format(rate) }} every {{ interval_days }} days. A period can be marked paid in full, or paid off in instalments if it's only partly settled.</p>

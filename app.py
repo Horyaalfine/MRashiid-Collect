@@ -2125,8 +2125,28 @@ def compute_bajaj_reports(period, year, month, day):
     rows = []
     income_items = []
     expense_items = []
+    year_blocks = []
 
-    if period == "day":
+    if period == "all":
+        total_income = total_expense = 0.0
+        for y in sorted(_vehicle_years()):
+            y_income = y_expense = 0.0
+            y_rows = []
+            for m in range(1, 13):
+                last_day = monthrange(y, m)[1]
+                m_start, m_end = date(y, m, 1), date(y, m, last_day)
+                inc, exp = _vehicle_totals(m_start, m_end)
+                y_rows.append({"label": MONTH_NAMES[m - 1], "income": inc, "expense": exp, "net": inc - exp})
+                y_income += inc
+                y_expense += exp
+            year_blocks.append({
+                "year": y, "rows": y_rows,
+                "total_income": y_income, "total_expense": y_expense, "net": y_income - y_expense,
+            })
+            total_income += y_income
+            total_expense += y_expense
+
+    elif period == "day":
         income, expense = _vehicle_totals(day, day)
         income_items = list(VehicleIncome.query.filter_by(date=day).order_by(VehicleIncome.id).all())
         for ri in RentalInstalment.query.filter_by(paid_date=day).all():
@@ -2156,13 +2176,14 @@ def compute_bajaj_reports(period, year, month, day):
 
     return {
         "rows": rows, "income_items": income_items, "expense_items": expense_items,
+        "year_blocks": year_blocks,
         "total_income": total_income, "total_expense": total_expense, "net": total_income - total_expense,
     }
 
 
 def _parse_bajaj_report_args():
     today = date.today()
-    period = request.args.get("period", "month")  # day | month | year
+    period = request.args.get("period", "month")  # day | month | year | all
     year = request.args.get("year", today.year, type=int)
     month = request.args.get("month", today.month, type=int)
     day = _parse_date(request.args.get("day"), default=today)
@@ -2194,6 +2215,15 @@ def export_bajaj_reports_xlsx():
             (f"Expenses {day}", ["Description", "Category", "Amount"], expense_rows),
         ]
         suffix = day.isoformat()
+    elif period == "all":
+        rows = []
+        for yb in ctx["year_blocks"]:
+            for r in yb["rows"]:
+                rows.append([yb["year"], r["label"], r["income"], r["expense"], r["net"]])
+            rows.append([yb["year"], "Year total", yb["total_income"], yb["total_expense"], yb["net"]])
+        rows.append(["", "Grand total", ctx["total_income"], ctx["total_expense"], ctx["net"]])
+        sheets = [(f"Bajaj all-time", ["Year", "Month", "Income", "Expenses", "Net"], rows)]
+        suffix = "all_time"
     else:
         label_header = "Day" if period == "month" else "Month"
         rows = [[r["label"], r["income"], r["expense"], r["net"]] for r in ctx["rows"]]
@@ -2202,6 +2232,95 @@ def export_bajaj_reports_xlsx():
         suffix = f"{year}" + (f"_{MONTH_NAMES[month-1]}" if period == "month" else "")
 
     return build_xlsx(sheets, f"bajaj_report_{period}_{suffix}.xlsx")
+
+
+# ------------------------------------------------- Bajaj rental mgmt report -
+def _rental_period_years():
+    years = {r[0] for r in db.session.query(extract("year", RentalPeriod.period_start)).distinct()}
+    years.add(date.today().year)
+    return sorted({int(y) for y in years})
+
+
+def _summarize_rental_periods(periods):
+    amount_due = sum(float(p.amount) for p in periods)
+    amount_collected = sum(p.total_paid for p in periods)
+    return {
+        "periods_due": len(periods),
+        "rented_days": sum((p.period_end - p.period_start).days + 1 for p in periods),
+        "full_count": sum(1 for p in periods if p.status == "paid"),
+        "partial_count": sum(1 for p in periods if p.status == "partial"),
+        "unpaid_count": sum(1 for p in periods if p.status == "unpaid"),
+        "amount_due": amount_due,
+        "amount_collected": amount_collected,
+        "balance": amount_due - amount_collected,
+    }
+
+
+def compute_bajaj_rental_report(view, year):
+    """Management view of the Bajaj rental schedule: how many rental periods
+    (projected rented days) fell in each month/year, and how many of those
+    were received in full, part-paid, or still outstanding, plus the $
+    balance still owed. view: 'month' (one row per month of `year`) or
+    'year' (one row per year, across the whole rental history)."""
+    ensure_rental_periods_exist()
+    rows = []
+
+    if view == "year":
+        for y in _rental_period_years():
+            periods = RentalPeriod.query.filter(extract("year", RentalPeriod.period_start) == y).all()
+            rows.append({"label": str(y), **_summarize_rental_periods(periods)})
+    else:  # month
+        for m in range(1, 13):
+            last_day = monthrange(year, m)[1]
+            m_start, m_end = date(year, m, 1), date(year, m, last_day)
+            periods = RentalPeriod.query.filter(
+                RentalPeriod.period_start >= m_start, RentalPeriod.period_start <= m_end
+            ).all()
+            rows.append({"label": MONTH_NAMES[m - 1], **_summarize_rental_periods(periods)})
+
+    totals = {
+        key: sum(r[key] for r in rows)
+        for key in ("periods_due", "rented_days", "full_count", "partial_count",
+                    "unpaid_count", "amount_due", "amount_collected", "balance")
+    }
+    return {"rows": rows, "totals": totals}
+
+
+def _parse_bajaj_rental_report_args():
+    view = request.args.get("view", "month")  # month | year
+    year = request.args.get("year", date.today().year, type=int)
+    return view, year
+
+
+@app.route("/bajaj/rental/report")
+@login_required
+def bajaj_rental_report():
+    view, year = _parse_bajaj_rental_report_args()
+    ctx = compute_bajaj_rental_report(view, year)
+    return render_template(
+        "bajaj_rental_report.html", view=view, year=year, years=_rental_period_years(), **ctx
+    )
+
+
+@app.route("/bajaj/rental/report/export.xlsx")
+@login_required
+def export_bajaj_rental_report_xlsx():
+    view, year = _parse_bajaj_rental_report_args()
+    ctx = compute_bajaj_rental_report(view, year)
+    label_header = "Month" if view == "month" else "Year"
+    headers = [label_header, "Periods Due", "Rented Days", "Paid in Full", "Partial", "Unpaid",
+               "Amount Due", "Amount Collected", "Balance"]
+    rows = [
+        [r["label"], r["periods_due"], r["rented_days"], r["full_count"], r["partial_count"],
+         r["unpaid_count"], r["amount_due"], r["amount_collected"], r["balance"]]
+        for r in ctx["rows"]
+    ]
+    t = ctx["totals"]
+    rows.append(["Total", t["periods_due"], t["rented_days"], t["full_count"], t["partial_count"],
+                 t["unpaid_count"], t["amount_due"], t["amount_collected"], t["balance"]])
+    suffix = f"{year}" if view == "month" else "all_years"
+    sheets = [(f"Bajaj Rental Report", headers, rows)]
+    return build_xlsx(sheets, f"bajaj_rental_report_{view}_{suffix}.xlsx")
 
 
 # --------------------------------------------------------- bootstrap -------
@@ -2454,14 +2573,19 @@ def _one_time_fix_16dec_double_count():
     know that and topped it up by another $5 to reach the log's listed $15
     full-period amount, double-counting against the already-recorded $10
     partial. Removes that extra $5 backfill entry, restoring the period to
-    its correct $10-paid / $5-outstanding state. Guarded on the entry still
-    existing — a no-op once removed."""
+    its correct $10-paid / $5-outstanding state. Only acts when BOTH the
+    manually-entered instalment and the backfill's own marker instalment are
+    present (a real double-count) — on a fresh database, where the backfill's
+    instalment is the only one recorded, it's left alone untouched."""
     marker = "Imported from payment log (24 Nov-16 Dec 2025)"
     p16 = RentalPeriod.query.filter_by(period_start=date(2025, 12, 16)).first()
     if not p16:
         return
+    has_other = p16.instalments.filter(
+        db.or_(RentalInstalment.note.is_(None), RentalInstalment.note != marker)
+    ).first() is not None
     extra = p16.instalments.filter_by(note=marker).first()
-    if extra:
+    if has_other and extra:
         db.session.delete(extra)
         db.session.commit()
 
