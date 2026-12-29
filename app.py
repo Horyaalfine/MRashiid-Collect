@@ -2461,15 +2461,17 @@ with app.app_context():
     _one_time_backfill_rental_payments_dec18_to_jun14()
     seed_admin_if_empty()
 
-    _p = RentalPeriod.query.filter_by(period_start=date(2025, 12, 16)).first()
-    if _p:
-        print(f"==> DIAG rental 16 Dec 2025: due=${float(_p.amount):.2f} "
-              f"total_paid=${_p.total_paid:.2f} status={_p.status}")
-        for _i in _p.instalments:
-            print(f"==> DIAG   instalment id={_i.id} amount=${float(_i.amount):.2f} "
-                  f"paid_date={_i.paid_date} note={_i.note!r}")
-    else:
-        print("==> DIAG rental 16 Dec 2025: period not found")
+    _markers = {
+        "Imported from payment log (24 Nov-16 Dec 2025)",
+        "Imported from payment log (18 Dec 2025-14 Jun 2026)",
+    }
+    _unmarked = RentalInstalment.query.filter(
+        db.or_(RentalInstalment.note.is_(None), ~RentalInstalment.note.in_(_markers))
+    ).all()
+    print(f"==> DIAG {len(_unmarked)} rental instalment(s) NOT created by a backfill migration:")
+    for _i in _unmarked:
+        print(f"==> DIAG   period={_i.period.period_start} id={_i.id} amount=${float(_i.amount):.2f} "
+              f"paid_date={_i.paid_date} note={_i.note!r}")
 
 
 if __name__ == "__main__":
