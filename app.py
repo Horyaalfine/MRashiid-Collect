@@ -1,7 +1,7 @@
 import os
 import io
 import secrets as secrets_module
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import wraps
 
 from flask import (
@@ -20,7 +20,14 @@ from models import (
     db, Contributor, Payment, Expense, MONTH_NAMES, VehicleIncome, VehicleExpense,
     FixedAsset, User, ROLES, ROLE_LABELS, ContributionRate, Deposit, Depositor,
     Credit, Creditor, DepositRepayment, CreditPayment, PaymentInstalment, ActivityLog,
+    RentalPeriod, RentalInstalment,
 )
+
+# The Bajaj is rented out for a fixed period at a fixed rate, starting on this
+# date. Periods are generated automatically (see ensure_rental_periods_exist).
+BAJAJ_RENTAL_START = date(2025, 11, 24)
+BAJAJ_RENTAL_INTERVAL_DAYS = 2
+BAJAJ_RENTAL_RATE = 15.00
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
@@ -274,6 +281,28 @@ def ensure_payments_exist(year):
                     amount=c.rate_on(year, m), paid=False,
                 ))
                 changed = True
+    if changed:
+        db.session.commit()
+
+
+def ensure_rental_periods_exist(through=None):
+    """Make sure a RentalPeriod row exists for every 2-day stretch from the
+    Bajaj's rental start date up to (and including the one covering) `through`
+    (today, by default). Safe to call repeatedly — only ever adds rows that
+    don't exist yet, so it keeps the schedule topped up as real time passes."""
+    through = through or date.today()
+    existing_starts = {p.period_start for p in RentalPeriod.query.all()}
+    d = BAJAJ_RENTAL_START
+    changed = False
+    while d <= through:
+        if d not in existing_starts:
+            db.session.add(RentalPeriod(
+                period_start=d,
+                period_end=d + timedelta(days=BAJAJ_RENTAL_INTERVAL_DAYS - 1),
+                amount=BAJAJ_RENTAL_RATE,
+            ))
+            changed = True
+        d += timedelta(days=BAJAJ_RENTAL_INTERVAL_DAYS)
     if changed:
         db.session.commit()
 
@@ -1612,18 +1641,25 @@ def export_balance_report_xlsx():
 
 # -------------------------------------------------------------- Bajaj ------
 def _vehicle_totals(start, end):
-    """Income/expense totals for VehicleIncome/VehicleExpense between two dates (inclusive)."""
+    """Income/expense totals between two dates (inclusive) — income covers both
+    ad-hoc VehicleIncome entries and rental instalments actually paid in that
+    window (dated by when they were paid, not the period they're for)."""
     income = db.session.query(db.func.coalesce(db.func.sum(VehicleIncome.amount), 0)) \
         .filter(VehicleIncome.date >= start, VehicleIncome.date <= end).scalar() or 0
+    rental_income = sum(
+        float(i.amount) for i in RentalInstalment.query
+        .filter(RentalInstalment.paid_date >= start, RentalInstalment.paid_date <= end).all()
+    )
     expense = db.session.query(db.func.coalesce(db.func.sum(VehicleExpense.amount), 0)) \
         .filter(VehicleExpense.date >= start, VehicleExpense.date <= end).scalar() or 0
-    return float(income), float(expense)
+    return float(income) + rental_income, float(expense)
 
 
 def _vehicle_years():
     years = set()
     for model in (VehicleIncome, VehicleExpense):
         years |= {r[0] for r in db.session.query(extract("year", model.date)).distinct()}
+    years |= {r[0] for r in db.session.query(extract("year", RentalInstalment.paid_date)).distinct()}
     years.add(date.today().year)
     return sorted({int(y) for y in years}, reverse=True)
 
@@ -1642,6 +1678,13 @@ def _bajaj_cash_txns():
         txns.append({
             "date": i.date, "kind": "in",
             "description": i.description or "Daily income", "amount": float(i.amount),
+        })
+    for ri in RentalInstalment.query.join(RentalPeriod).all():
+        p = ri.period
+        txns.append({
+            "date": ri.paid_date, "kind": "in",
+            "description": f"Rental income ({p.period_start.strftime('%d %b')}–{p.period_end.strftime('%d %b %Y')})",
+            "amount": float(ri.amount),
         })
     for e in VehicleExpense.query.all():
         txns.append({
@@ -1708,6 +1751,10 @@ def _bajaj_cash_account_years():
     for model in (VehicleIncome, VehicleExpense):
         years |= {r[0] for r in db.session.query(extract("year", model.date)).distinct() if r[0] is not None}
     years |= {
+        r[0] for r in db.session.query(extract("year", RentalInstalment.paid_date)).distinct()
+        if r[0] is not None
+    }
+    years |= {
         r[0] for r in db.session.query(extract("year", Credit.credit_date))
         .join(Creditor).filter(Creditor.is_bajaj.is_(True)).distinct() if r[0] is not None
     }
@@ -1725,12 +1772,15 @@ def bajaj_dashboard():
     today = date.today()
     month_start = today.replace(day=1)
     year_start = today.replace(month=1, day=1)
+    ensure_rental_periods_exist(today)
 
     day_income, day_expense = _vehicle_totals(today, today)
     month_income, month_expense = _vehicle_totals(month_start, today)
     year_income, year_expense = _vehicle_totals(year_start, today)
 
-    all_time_income = db.session.query(db.func.coalesce(db.func.sum(VehicleIncome.amount), 0)).scalar() or 0
+    all_time_vehicle_income = db.session.query(db.func.coalesce(db.func.sum(VehicleIncome.amount), 0)).scalar() or 0
+    all_time_rental_income = sum(float(i.amount) for i in RentalInstalment.query.all())
+    all_time_income = float(all_time_vehicle_income) + all_time_rental_income
     all_time_expense = db.session.query(db.func.coalesce(db.func.sum(VehicleExpense.amount), 0)).scalar() or 0
     total_assets = db.session.query(db.func.coalesce(db.func.sum(FixedAsset.cost), 0)).scalar() or 0
 
@@ -1745,16 +1795,100 @@ def bajaj_dashboard():
         if c.outstanding_amount > 0.01
     ]
 
+    unpaid_periods = [p for p in RentalPeriod.query.all() if p.outstanding_amount > 0.01]
+    rental_outstanding_total = sum(p.outstanding_amount for p in unpaid_periods)
+
     return render_template(
         "bajaj_dashboard.html", today=today,
         day_income=day_income, day_expense=day_expense, day_net=day_income - day_expense,
         month_income=month_income, month_expense=month_expense, month_net=month_income - month_expense,
         year_income=year_income, year_expense=year_expense, year_net=year_income - year_expense,
-        lifetime_net=float(all_time_income) - float(all_time_expense),
+        lifetime_net=all_time_income - float(all_time_expense),
         total_assets=float(total_assets),
         recent_income=recent_income, recent_expenses=recent_expenses, assets=assets,
         cash_balance=bajaj_cash_balance(), bajaj_loans_outstanding=bajaj_loans_outstanding,
+        rental_outstanding_total=rental_outstanding_total, rental_unpaid_count=len(unpaid_periods),
     )
+
+
+@app.route("/bajaj/rental")
+@login_required
+def bajaj_rental():
+    today = date.today()
+    ensure_rental_periods_exist(today)
+    year = request.args.get("year", today.year, type=int)
+    years = sorted(
+        {p.period_start.year for p in RentalPeriod.query.all()} | {today.year},
+        reverse=True,
+    )
+    periods = (
+        RentalPeriod.query.filter(extract("year", RentalPeriod.period_start) == year)
+        .order_by(RentalPeriod.period_start.desc()).all()
+    )
+    total_due = sum(float(p.amount) for p in periods)
+    total_paid = sum(p.total_paid for p in periods)
+    return render_template(
+        "bajaj_rental.html", periods=periods, year=year, years=years,
+        total_due=total_due, total_paid=total_paid, total_outstanding=total_due - total_paid,
+        today_iso=today.isoformat(), rate=BAJAJ_RENTAL_RATE,
+        interval_days=BAJAJ_RENTAL_INTERVAL_DAYS,
+    )
+
+
+@app.route("/bajaj/rental/<int:period_id>/mark-paid", methods=["POST"])
+@editor_required
+def mark_rental_period_paid(period_id):
+    p = RentalPeriod.query.get_or_404(period_id)
+    next_url = request.form.get("next") or url_for("bajaj_rental")
+    if p.outstanding_amount <= 0.0001:
+        flash("That rental period is already fully paid.", "info")
+        return redirect(next_url)
+    d = _parse_date(request.form.get("paid_on"), default=date.today())
+    amt = p.outstanding_amount
+    db.session.add(RentalInstalment(period_id=p.id, amount=amt, paid_date=d))
+    log_activity(f"Marked the Bajaj rental for {p.period_start.strftime('%d %b')}–"
+                 f"{p.period_end.strftime('%d %b %Y')} paid in full (${amt:.2f})")
+    db.session.commit()
+    flash("Rental period marked paid in full.", "success")
+    return redirect(next_url)
+
+
+@app.route("/bajaj/rental/<int:period_id>/instalments/add", methods=["POST"])
+@editor_required
+def add_rental_instalment(period_id):
+    p = RentalPeriod.query.get_or_404(period_id)
+    next_url = request.form.get("next") or url_for("bajaj_rental")
+    amount = request.form.get("amount", "0").strip() or "0"
+    amount = float(amount)
+    if amount <= 0:
+        flash("Payment amount must be greater than zero.", "danger")
+        return redirect(next_url)
+    if amount > p.outstanding_amount + 0.01:
+        flash(f"That's more than the ${p.outstanding_amount:.2f} still outstanding for "
+              f"{p.period_start.strftime('%d %b')}–{p.period_end.strftime('%d %b %Y')}.", "danger")
+        return redirect(next_url)
+    d = _parse_date(request.form.get("paid_on"), default=date.today())
+    note = request.form.get("note", "").strip()
+    db.session.add(RentalInstalment(period_id=p.id, amount=amount, paid_date=d, note=note))
+    log_activity(f"Recorded a partial rental payment of ${amount:.2f} for "
+                 f"{p.period_start.strftime('%d %b')}–{p.period_end.strftime('%d %b %Y')}")
+    db.session.commit()
+    flash(f"Recorded ${amount:.2f} toward that rental period.", "success")
+    return redirect(next_url)
+
+
+@app.route("/bajaj/rental/instalments/<int:instalment_id>/delete", methods=["POST"])
+@editor_required
+def delete_rental_instalment(instalment_id):
+    i = RentalInstalment.query.get_or_404(instalment_id)
+    next_url = request.form.get("next") or url_for("bajaj_rental")
+    p = i.period
+    log_activity(f"Removed a ${float(i.amount):.2f} rental-payment instalment for "
+                 f"{p.period_start.strftime('%d %b')}–{p.period_end.strftime('%d %b %Y')}")
+    db.session.delete(i)
+    db.session.commit()
+    flash("Rental payment instalment removed.", "success")
+    return redirect(next_url)
 
 
 @app.route("/bajaj/income/add", methods=["POST"])
@@ -1983,7 +2117,9 @@ def compute_bajaj_reports(period, year, month, day):
 
     if period == "day":
         income, expense = _vehicle_totals(day, day)
-        income_items = VehicleIncome.query.filter_by(date=day).order_by(VehicleIncome.id).all()
+        income_items = list(VehicleIncome.query.filter_by(date=day).order_by(VehicleIncome.id).all())
+        for ri in RentalInstalment.query.filter_by(paid_date=day).all():
+            income_items.append(ri)
         expense_items = VehicleExpense.query.filter_by(date=day).order_by(VehicleExpense.id).all()
         total_income, total_expense = income, expense
 
@@ -2216,6 +2352,7 @@ with app.app_context():
     _one_time_migrate_legacy_payments_to_instalments()
     fix_legacy_joined_dates()
     backfill_rate_history()
+    ensure_rental_periods_exist()
     seed_admin_if_empty()
 
 

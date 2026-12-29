@@ -4,6 +4,7 @@
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
   <h4 class="mb-0"><i class="bi bi-truck-front"></i> Bajaj</h4>
   <div class="d-flex gap-2">
+    <a href="{{ url_for('bajaj_rental') }}" class="btn btn-sm btn-outline-dark"><i class="bi bi-calendar2-check"></i> Rental</a>
     <a href="{{ url_for('bajaj_cash_account') }}" class="btn btn-sm btn-outline-success"><i class="bi bi-wallet2"></i> Cash Account</a>
     <a href="{{ url_for('bajaj_reports') }}" class="btn btn-sm btn-outline-primary"><i class="bi bi-bar-chart-line"></i> Reports</a>
   </div>
@@ -44,6 +45,15 @@
         <div class="small opacity-75">Cash in the till</div>
         <div class="fs-5 fw-bold">${{ "%.2f"|format(cash_balance) }}</div>
         <div class="small opacity-75">Cash Account &rarr;</div>
+      </div></div>
+    </a>
+  </div>
+  <div class="col-6 col-md-3">
+    <a href="{{ url_for('bajaj_rental') }}" class="text-decoration-none">
+      <div class="card stat-card {{ 'text-bg-secondary' if rental_outstanding_total <= 0.01 else 'text-bg-danger' }} h-100"><div class="card-body">
+        <div class="small opacity-75">Rental outstanding</div>
+        <div class="fs-5 fw-bold">${{ "%.2f"|format(rental_outstanding_total) }}</div>
+        <div class="small opacity-75">{{ rental_unpaid_count }} period(s) due &rarr;</div>
       </div></div>
     </a>
   </div>

@@ -247,6 +247,72 @@ class VehicleExpense(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class RentalPeriod(db.Model):
+    """One rental charge for the Bajaj — it's rented out for a fixed period
+    (every other day, by default) at a fixed rate. Periods are auto-generated
+    going forward from the rental's start date, and each one can be paid in
+    full or in instalments (partial payments), same pattern as Payment/
+    PaymentInstalment for contributor dues."""
+    __tablename__ = "rental_periods"
+    __table_args__ = (
+        db.UniqueConstraint("period_start", name="uq_rental_period_start"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    period_start = db.Column(db.Date, nullable=False)
+    period_end = db.Column(db.Date, nullable=False)
+    amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)  # due for this period
+    note = db.Column(db.String(255))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    instalments = db.relationship(
+        "RentalInstalment", backref="period", cascade="all, delete-orphan",
+        lazy="dynamic", order_by="RentalInstalment.paid_date",
+    )
+
+    @property
+    def total_paid(self):
+        return sum(float(i.amount) for i in self.instalments)
+
+    @property
+    def outstanding_amount(self):
+        return max(float(self.amount) - self.total_paid, 0.0)
+
+    @property
+    def status(self):
+        paid, due = self.total_paid, float(self.amount)
+        if paid <= 0.0001:
+            return "unpaid"
+        if paid + 0.01 >= due:
+            return "paid"
+        return "partial"
+
+    @property
+    def last_paid_on(self):
+        last = self.instalments.order_by(None).order_by(db.desc("paid_date")).first()
+        return last.paid_date if last else None
+
+
+class RentalInstalment(db.Model):
+    """One instalment paid toward a RentalPeriod's due. A period can have
+    several of these (full or partial) until its outstanding_amount reaches
+    zero."""
+    __tablename__ = "rental_instalments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    period_id = db.Column(db.Integer, db.ForeignKey("rental_periods.id"), nullable=False)
+    amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    paid_date = db.Column(db.Date, nullable=False, default=date.today)
+    note = db.Column(db.String(255))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    @property
+    def description(self):
+        p = self.period
+        label = f"Rental income ({p.period_start.strftime('%d %b')}–{p.period_end.strftime('%d %b %Y')})"
+        return f"{label} — {self.note}" if self.note else label
+
+
 class Depositor(db.Model):
     """A person who places short-term deposits with the collection. Kept as its
     own simple list, separate from monthly Contributors, since not everyone who
