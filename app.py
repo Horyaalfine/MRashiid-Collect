@@ -2242,11 +2242,15 @@ def _rental_period_years():
 
 
 def _summarize_rental_periods(periods):
+    """The Bajaj works one day, then rests one day — a 2-day period covers one
+    rented (working) day and one day off, billed together as one $15 charge.
+    So rented days = number of periods (one working day each), not the full
+    2-day span of each period."""
     amount_due = sum(float(p.amount) for p in periods)
     amount_collected = sum(p.total_paid for p in periods)
     return {
         "periods_due": len(periods),
-        "rented_days": sum((p.period_end - p.period_start).days + 1 for p in periods),
+        "rented_days": len(periods),
         "full_count": sum(1 for p in periods if p.status == "paid"),
         "partial_count": sum(1 for p in periods if p.status == "partial"),
         "unpaid_count": sum(1 for p in periods if p.status == "unpaid"),
