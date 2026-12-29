@@ -2344,6 +2344,37 @@ def _one_time_migrate_legacy_payments_to_instalments():
         db.session.commit()
 
 
+def _one_time_backfill_rental_payments_nov24_to_dec16():
+    """One-off: apply MRAhmed's own kept Bajaj rental payment log for the
+    first 12 rental periods (24 Nov - 16 Dec 2025) as recorded instalments —
+    8 paid in full, 16 Dec paid $10 of its $15 (partial), 28 Nov/8 Dec/12 Dec
+    left unpaid as per that log. Safe to run every deploy: skips entirely
+    once this backfill's own marker note is found on any instalment."""
+    marker = "Imported from payment log (24 Nov-16 Dec 2025)"
+    if RentalInstalment.query.filter_by(note=marker).first():
+        return
+    paid_in_full = [
+        date(2025, 11, 24), date(2025, 11, 26), date(2025, 11, 30),
+        date(2025, 12, 2), date(2025, 12, 4), date(2025, 12, 6),
+        date(2025, 12, 10), date(2025, 12, 14),
+    ]
+    for d in paid_in_full:
+        p = RentalPeriod.query.filter_by(period_start=d).first()
+        if p and p.outstanding_amount > 0.01:
+            db.session.add(RentalInstalment(
+                period_id=p.id, amount=p.outstanding_amount,
+                paid_date=d, note=marker,
+            ))
+    # 16 Dec 2025 — $10 of the $15 due (partial)
+    p16 = RentalPeriod.query.filter_by(period_start=date(2025, 12, 16)).first()
+    if p16 and p16.outstanding_amount > 0.01:
+        db.session.add(RentalInstalment(
+            period_id=p16.id, amount=min(10.0, p16.outstanding_amount),
+            paid_date=date(2025, 12, 16), note=marker,
+        ))
+    db.session.commit()
+
+
 with app.app_context():
     db.create_all()
     _one_time_add_depositor_column()
@@ -2353,6 +2384,7 @@ with app.app_context():
     fix_legacy_joined_dates()
     backfill_rate_history()
     ensure_rental_periods_exist()
+    _one_time_backfill_rental_payments_nov24_to_dec16()
     seed_admin_if_empty()
 
 
