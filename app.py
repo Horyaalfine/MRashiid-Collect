@@ -2447,6 +2447,25 @@ def _one_time_backfill_rental_payments_dec18_to_jun14():
     db.session.commit()
 
 
+def _one_time_fix_16dec_double_count():
+    """One-off: 16 Dec 2025 was already marked as a $10 partial payment
+    directly in the app (MRAhmed had marked payments up to 16 Dec himself
+    before the payment-log backfill ran). The nov24_to_dec16 backfill didn't
+    know that and topped it up by another $5 to reach the log's listed $15
+    full-period amount, double-counting against the already-recorded $10
+    partial. Removes that extra $5 backfill entry, restoring the period to
+    its correct $10-paid / $5-outstanding state. Guarded on the entry still
+    existing — a no-op once removed."""
+    marker = "Imported from payment log (24 Nov-16 Dec 2025)"
+    p16 = RentalPeriod.query.filter_by(period_start=date(2025, 12, 16)).first()
+    if not p16:
+        return
+    extra = p16.instalments.filter_by(note=marker).first()
+    if extra:
+        db.session.delete(extra)
+        db.session.commit()
+
+
 with app.app_context():
     db.create_all()
     _one_time_add_depositor_column()
@@ -2459,19 +2478,8 @@ with app.app_context():
     ensure_rental_periods_exist()
     _one_time_backfill_rental_payments_nov24_to_dec16()
     _one_time_backfill_rental_payments_dec18_to_jun14()
+    _one_time_fix_16dec_double_count()
     seed_admin_if_empty()
-
-    _markers = {
-        "Imported from payment log (24 Nov-16 Dec 2025)",
-        "Imported from payment log (18 Dec 2025-14 Jun 2026)",
-    }
-    _unmarked = RentalInstalment.query.filter(
-        db.or_(RentalInstalment.note.is_(None), ~RentalInstalment.note.in_(_markers))
-    ).all()
-    print(f"==> DIAG {len(_unmarked)} rental instalment(s) NOT created by a backfill migration:")
-    for _i in _unmarked:
-        print(f"==> DIAG   period={_i.period.period_start} id={_i.id} amount=${float(_i.amount):.2f} "
-              f"paid_date={_i.paid_date} note={_i.note!r}")
 
 
 if __name__ == "__main__":
