@@ -1849,6 +1849,30 @@ def bajaj_rental():
     )
 
 
+@app.route("/bajaj/rental/export.xlsx")
+@login_required
+def export_bajaj_rental_xlsx():
+    today = date.today()
+    ensure_rental_periods_exist(today)
+    year = request.args.get("year", today.year, type=int)
+    periods = (
+        RentalPeriod.query.filter(extract("year", RentalPeriod.period_start) == year)
+        .order_by(RentalPeriod.period_start).all()
+    )
+    headers = ["Period Start", "Period End", "Due", "Paid", "Outstanding", "Status", "Last Paid On"]
+    rows = [
+        [p.period_start.isoformat(), p.period_end.isoformat(), float(p.amount), p.total_paid,
+         p.outstanding_amount, p.status.capitalize(),
+         p.last_paid_on.isoformat() if p.last_paid_on else ""]
+        for p in periods
+    ]
+    total_due = sum(float(p.amount) for p in periods)
+    total_paid = sum(p.total_paid for p in periods)
+    rows.append(["Total", "", total_due, total_paid, total_due - total_paid, "", ""])
+    sheets = [(f"Bajaj Rental {year}", headers, rows)]
+    return build_xlsx(sheets, f"bajaj_rental_{year}.xlsx")
+
+
 @app.route("/bajaj/rental/<int:period_id>/mark-paid", methods=["POST"])
 @editor_required
 def mark_rental_period_paid(period_id):
