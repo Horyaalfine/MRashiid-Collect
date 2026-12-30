@@ -2591,6 +2591,30 @@ def _one_time_realign_rental_schedule_to_pure_cadence():
     db.session.commit()
 
 
+def _one_time_fix_rental_instalment_paid_dates_after_realign():
+    """Follow-up to _one_time_realign_rental_schedule_to_pure_cadence: that
+    migration re-dated period_start/period_end but left each instalment's
+    paid_date untouched. paid_date was always just a stand-in for the
+    period's own start date here (set that way by the original payment-log
+    backfill, not independently verified), so the Bajaj day-by-day income
+    report — which goes by paid_date, not by the period it belongs to — kept
+    showing income landing on the old, pre-realign days (4/6/12 Jan 2026)
+    instead of the periods' new dates (5/7/13 Jan). Shifts those stale
+    paid_dates the same way the periods were shifted. Safe to run every
+    deploy: a no-op once there's nothing left at the old dates."""
+    shifts = {
+        date(2026, 1, 4): date(2026, 1, 5),
+        date(2026, 1, 6): date(2026, 1, 7),
+        date(2026, 1, 12): date(2026, 1, 13),
+    }
+    stale = RentalInstalment.query.filter(RentalInstalment.paid_date.in_(shifts.keys())).all()
+    if not stale:
+        return
+    for inst in stale:
+        inst.paid_date = shifts[inst.paid_date]
+    db.session.commit()
+
+
 def _one_time_backfill_rental_payments_dec18_to_jun14():
     """One-off: apply MRAhmed's own kept Bajaj rental payment log for rental
     periods 18 Dec 2025 through 14 Jun 2026 as recorded instalments (full or
@@ -2665,6 +2689,7 @@ with app.app_context():
     fix_legacy_joined_dates()
     backfill_rate_history()
     _one_time_realign_rental_schedule_to_pure_cadence()
+    _one_time_fix_rental_instalment_paid_dates_after_realign()
     ensure_rental_periods_exist()
     _one_time_backfill_rental_payments_nov24_to_dec16()
     _one_time_backfill_rental_payments_dec18_to_jun14()
