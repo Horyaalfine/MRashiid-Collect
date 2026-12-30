@@ -29,12 +29,14 @@ BAJAJ_RENTAL_START = date(2025, 11, 24)
 BAJAJ_RENTAL_INTERVAL_DAYS = 2
 BAJAJ_RENTAL_RATE = 15.00
 
-# In practice the "every other day" schedule has slipped by a day twice (per
-# the Bajaj's own kept payment log): the period starting on each of these
-# dates is followed by a 1-day gap instead of the usual 2-day gap, after
-# which the normal 2-day cadence resumes. Baked in so the auto-generated
-# schedule matches what was actually collected.
-BAJAJ_RENTAL_DRIFT_DATES = {date(2026, 1, 3), date(2026, 1, 14)}
+# The schedule is a pure "every other day" cadence with no exceptions —
+# confirmed against MRAhmed's own day-count spreadsheet, which counts every
+# 2 days from the start date with no slips. (An earlier version of this app
+# briefly applied two 1-day drift corrections around 3-14 Jan 2026 to match
+# what seemed to be a slip in the payment log; those were removed and the
+# affected periods re-dated back onto this pure cadence — see
+# _one_time_realign_rental_schedule_to_pure_cadence.)
+BAJAJ_RENTAL_DRIFT_DATES = set()
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
@@ -293,11 +295,12 @@ def ensure_payments_exist(year):
 
 
 def ensure_rental_periods_exist(through=None):
-    """Make sure a RentalPeriod row exists for every stretch (normally 2 days,
-    with the two known 1-day slips in BAJAJ_RENTAL_DRIFT_DATES) from the
-    Bajaj's rental start date up to (and including the one covering) `through`
-    (today, by default). Safe to call repeatedly — only ever adds rows that
-    don't exist yet, so it keeps the schedule topped up as real time passes."""
+    """Make sure a RentalPeriod row exists for every 2-day stretch (see
+    BAJAJ_RENTAL_DRIFT_DATES — empty under the current, confirmed-pure
+    schedule) from the Bajaj's rental start date up to (and including the one
+    covering) `through` (today, by default). Safe to call repeatedly — only
+    ever adds rows that don't exist yet, so it keeps the schedule topped up
+    as real time passes."""
     through = through or date.today()
     existing_starts = {p.period_start for p in RentalPeriod.query.all()}
     starts = []
@@ -2509,24 +2512,59 @@ def _one_time_backfill_rental_payments_nov24_to_dec16():
     db.session.commit()
 
 
-def _one_time_fix_rental_schedule_drift():
-    """One-off, non-destructive: ensure_rental_periods_exist originally used a
-    rigid every-2-days formula with no drift, so it auto-generated some period
-    dates (from 5 Jan 2026 onward) that don't match what the Bajaj's kept
-    payment log actually shows happened (see BAJAJ_RENTAL_DRIFT_DATES). Those
-    stale, never-paid periods are deleted here so ensure_rental_periods_exist
-    can regenerate the corrected schedule in their place. Guarded on the one
-    known stale date — skips entirely once it's gone."""
-    if not RentalPeriod.query.filter_by(period_start=date(2026, 1, 5)).first():
+def _one_time_realign_rental_schedule_to_pure_cadence():
+    """One-off: a previous version of this app applied two 1-day drift
+    corrections around 3-14 Jan 2026 (to match what looked, from the payment
+    log alone, like a real-world slip). MRAhmed's own day-count spreadsheet
+    confirmed the true schedule is a pure, unbroken every-2-days cadence
+    with no slips at all, so that drift is removed (BAJAJ_RENTAL_DRIFT_DATES
+    is now empty) and the periods already created under the old drifted
+    schedule are re-dated back onto the pure cadence here, without losing any
+    recorded payment:
+      - 3 Jan 2026's period is extended from a 1-day span to the normal
+        2-day span (3-4 Jan).
+      - 4/6/8/10/12 Jan 2026 are re-dated to 5/7/9/11/13 Jan — a straight
+        1-day shift; each period's existing instalments move with it since
+        they're keyed by period_id, not by date.
+      - The old 14 Jan 2026 period has no slot in the pure cadence (it only
+        existed because of the two drift corrections), so its payment is
+        folded into the re-dated 13 Jan period rather than being deleted.
+    Guarded on the presence of the old 4 Jan 2026 date — skips entirely once
+    the realignment has been done."""
+    p4 = RentalPeriod.query.filter_by(period_start=date(2026, 1, 4)).first()
+    if not p4:
         return
-    stale = RentalPeriod.query.filter(RentalPeriod.period_start >= date(2026, 1, 4)).all()
-    changed = False
-    for p in stale:
-        if p.instalments.count() == 0:
-            db.session.delete(p)
-            changed = True
-    if changed:
-        db.session.commit()
+    p3 = RentalPeriod.query.filter_by(period_start=date(2026, 1, 3)).first()
+    if p3:
+        p3.period_end = date(2026, 1, 4)
+    shifts = [
+        (date(2026, 1, 4), date(2026, 1, 5), date(2026, 1, 6)),
+        (date(2026, 1, 6), date(2026, 1, 7), date(2026, 1, 8)),
+        (date(2026, 1, 8), date(2026, 1, 9), date(2026, 1, 10)),
+        (date(2026, 1, 10), date(2026, 1, 11), date(2026, 1, 12)),
+        (date(2026, 1, 12), date(2026, 1, 13), date(2026, 1, 14)),
+    ]
+    renamed = {}
+    for old_start, new_start, new_end in shifts:
+        p = RentalPeriod.query.filter_by(period_start=old_start).first()
+        if p:
+            p.period_start = new_start
+            p.period_end = new_end
+            renamed[new_start] = p
+    p_orphan = RentalPeriod.query.filter_by(period_start=date(2026, 1, 14)).first()
+    p13 = renamed.get(date(2026, 1, 13))
+    if p_orphan and p13 and p_orphan.id != p13.id:
+        for inst in list(p_orphan.instalments):
+            inst.period_id = p13.id
+            inst.note = (inst.note + " " if inst.note else "") + \
+                "(merged from the old 14 Jan 2026 period when the schedule was realigned to the pure every-2-days cadence)"
+        # Flush the re-parenting first — otherwise the "delete-orphan" cascade
+        # on the relationship can still remove these instalments along with
+        # p_orphan, since a lazy="dynamic" relationship doesn't track the
+        # reassignment as a collection change until it's been written.
+        db.session.flush()
+        db.session.delete(p_orphan)
+    db.session.commit()
 
 
 def _one_time_backfill_rental_payments_dec18_to_jun14():
@@ -2602,7 +2640,7 @@ with app.app_context():
     _one_time_migrate_legacy_payments_to_instalments()
     fix_legacy_joined_dates()
     backfill_rate_history()
-    _one_time_fix_rental_schedule_drift()
+    _one_time_realign_rental_schedule_to_pure_cadence()
     ensure_rental_periods_exist()
     _one_time_backfill_rental_payments_nov24_to_dec16()
     _one_time_backfill_rental_payments_dec18_to_jun14()
